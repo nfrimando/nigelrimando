@@ -632,20 +632,23 @@ function SetDetail({
       <div className="grid grid-cols-[4.5rem_1fr] gap-1.5">
         <input aria-label="Court" placeholder="Court" className={smallInput} key={`courtNumber-${set.courtNumber}`} {...text("courtNumber")} />
         <input type="url" inputMode="url" aria-label="Video URL" placeholder="Video URL" className={smallInput} key={`videoUrl-${set.videoUrl}`} {...text("videoUrl")} />
-        <input list="padel-venues" aria-label="Venue" placeholder="Venue" className={`${smallInput} col-span-2 sm:col-span-1`} key={`venue-${set.venue}`} {...text("venue")} />
-        <select
-          aria-label="Format"
-          value={set.format ?? ""}
-          onChange={(e) => onPatch({ format: e.target.value || null })}
-          className={`${smallInput} col-span-2 sm:col-span-1`}
-        >
-          <option value="">Format —</option>
-          {[...new Set([...(set.format ? [set.format] : []), ...formats])].map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
+        {/* Venue + format get their own row: side by side from sm up, stacked on phones. */}
+        <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <input list="padel-venues" aria-label="Venue" placeholder="Venue" className={smallInput} key={`venue-${set.venue}`} {...text("venue")} />
+          <select
+            aria-label="Format"
+            value={set.format ?? ""}
+            onChange={(e) => onPatch({ format: e.target.value || null })}
+            className={smallInput}
+          >
+            <option value="">Format —</option>
+            {[...new Set([...(set.format ? [set.format] : []), ...formats])].map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
         <input aria-label="Notes" placeholder="Notes" className={`${smallInput} col-span-2`} key={`notes-${set.notes}`} {...text("notes")} />
       </div>
       <div className="flex items-center justify-between">
