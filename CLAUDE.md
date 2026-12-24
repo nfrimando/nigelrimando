@@ -199,6 +199,21 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 4. Keep it self-contained (inline CSS/JS or CDN links), and include the viewport meta so it works on phones.
 5. Run `npm run build` before pushing. It's public and indexed, so check names and personal details first.
 
+## Workouts (exercise logging)
+
+- **Tables:** `workouts` (one session: `date`, `block`, `week`, `label`, `notes`) → `sets` (one row per set:
+  `workout_id`, `exercise_id`, `exercise_order`, `set_number`, `planned`, `actual`, `value`, `measure`, `notes`).
+  `sets.date` is a denormalized copy of `workouts.date` that the API keeps in sync — always change the date
+  through the workout, never per set.
+- **Semantics:** `planned`/`actual` count what `exercises.type` says (`reps` | `seconds` | `distance` in meters).
+  `actual` NULL = not logged yet, 0 = couldn't do it. `value` is the load and `measure` its unit (`kg` | `lbs`),
+  both NULL for bodyweight. `exercises.primary_target` uses `MUSCLE_GROUPS` from `lib/schema.ts`.
+- **Admin flow (mobile-first):** Admin → Workouts → "New workout" copies a past workout as a plan
+  (`actual` NULL), then `/admin/workouts/[id]` ticks sets off. Server helpers live in `lib/workouts.ts`;
+  call `renumberWorkout()` after any structural change so ordering stays contiguous.
+- **Public page:** `/journal/sets` shows consistency (gym + padel), key lifts, volume and workouts. No
+  planned-vs-actual/adherence metrics there by design.
+
 ## Journal (`/admin/journal`)
 
 Private nightly "interview" journal. Raw material for future LLM narration/analysis — no AI in the app.
@@ -236,8 +251,9 @@ app/
   layout.tsx, page.tsx       ← root + homepage (public)
   login/                     ← session login
   admin/                     ← protected dashboard
+    workouts/[id]/           ← mobile workout editor
   journal/
-    sets/                    ← workout log
+    sets/                    ← exercise journal (consistency, lifts, volume)
     padel/                   ← padel analytics
     habits/                  ← habit tracker
     ebike/                   ← e-bike trips
@@ -250,9 +266,10 @@ public/
   assets/                    ← images, icons
 lib/
   db.ts                      ← Turso + Drizzle client (queries only, no migrations)
-  schema.ts                  ← 13 tables (exercises, sets, padel, habits, thoughts, journal, etc.)
+  schema.ts                  ← 14 tables (exercises, workouts, sets, padel, habits, thoughts, journal, etc.)
                                mirrors the live DB by hand — see "Database Changes"
   session.ts                 ← iron-session config
+  workouts.ts                ← workout/set server helpers (auth, renumbering, last-session lookup)
   content-stream.ts          ← Medium + thoughts aggregator
   sources/
     medium.ts                ← RSS parser (live)

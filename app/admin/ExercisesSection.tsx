@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Exercise } from "@/lib/schema";
+import { EXERCISE_TYPES, MUSCLE_GROUPS, type Exercise } from "@/lib/schema";
+
+type ExerciseRow = Exercise & { setCount?: number; lastUsed?: string | null };
 
 function Spinner({ light }: { light?: boolean }) {
   return (
@@ -11,7 +13,6 @@ function Spinner({ light }: { light?: boolean }) {
   );
 }
 
-const EXERCISE_TYPES = ["reps", "seconds", "distance", "duration"];
 
 const defaultForm = {
   name: "",
@@ -21,7 +22,7 @@ const defaultForm = {
 };
 
 export default function ExercisesSection() {
-  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [exercises, setExercises] = useState<ExerciseRow[]>([]);
   const [search, setSearch] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
@@ -85,7 +86,7 @@ export default function ExercisesSection() {
     setLoading(false);
     if (res.ok) {
       const updated: Exercise = await res.json();
-      setExercises((prev) => prev.map((ex) => (ex.id === updated.id ? updated : ex)));
+      setExercises((prev) => prev.map((ex) => (ex.id === updated.id ? { ...ex, ...updated } : ex)));
       setEditingExercise(null);
     } else {
       const data = await res.json();
@@ -139,6 +140,8 @@ export default function ExercisesSection() {
                   <th className="pb-2 pr-4 font-medium">Type</th>
                   <th className="pb-2 pr-4 font-medium">Primary</th>
                   <th className="pb-2 pr-4 font-medium">Secondary</th>
+                  <th className="pb-2 pr-4 font-medium text-right">Sets</th>
+                  <th className="pb-2 pr-4 font-medium">Last used</th>
                   <th className="pb-2 font-medium"></th>
                 </tr>
               </thead>
@@ -149,6 +152,8 @@ export default function ExercisesSection() {
                     <td className="py-2 pr-4 text-[var(--text-muted)]">{ex.type}</td>
                     <td className="py-2 pr-4 text-[var(--text-muted)]">{ex.primaryTarget}</td>
                     <td className="py-2 pr-4 text-[var(--text-muted)]">{ex.secondaryTarget ?? "—"}</td>
+                    <td className="py-2 pr-4 text-[var(--text-muted)] font-mono text-xs text-right">{ex.setCount ?? "—"}</td>
+                    <td className="py-2 pr-4 text-[var(--text-muted)] font-mono text-xs whitespace-nowrap">{ex.lastUsed ?? "never"}</td>
                     <td className="py-2" onClick={(e) => e.stopPropagation()}>
                       <button onClick={() => handleDelete(ex.id)} className="text-xs text-red-400 hover:text-red-600 transition-colors">Delete</button>
                     </td>
@@ -174,10 +179,19 @@ export default function ExercisesSection() {
                 </select>
               </Field>
               <Field label="Primary Target">
-                <input type="text" value={form.primaryTarget} onChange={(e) => setForm({ ...form, primaryTarget: e.target.value })} required placeholder="e.g. Quads" className={inputClass} />
+                <select value={form.primaryTarget} onChange={(e) => setForm({ ...form, primaryTarget: e.target.value })} required className={inputClass}>
+                  <option value="">Select…</option>
+                  {MUSCLE_GROUPS.map((g) => <option key={g} value={g}>{g}</option>)}
+                  {form.primaryTarget && !(MUSCLE_GROUPS as readonly string[]).includes(form.primaryTarget) && (
+                    <option value={form.primaryTarget}>{form.primaryTarget}</option>
+                  )}
+                </select>
               </Field>
               <Field label="Secondary Target (optional)">
-                <input type="text" value={form.secondaryTarget} onChange={(e) => setForm({ ...form, secondaryTarget: e.target.value })} placeholder="e.g. Glutes" className={inputClass} />
+                <select value={form.secondaryTarget} onChange={(e) => setForm({ ...form, secondaryTarget: e.target.value })} className={inputClass}>
+                  <option value="">None</option>
+                  {MUSCLE_GROUPS.map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
               </Field>
             </div>
             {error && <p className="text-sm text-red-500">{error}</p>}
@@ -206,10 +220,19 @@ export default function ExercisesSection() {
                 </select>
               </Field>
               <Field label="Primary Target">
-                <input type="text" value={form.primaryTarget} onChange={(e) => setForm({ ...form, primaryTarget: e.target.value })} required placeholder="e.g. Quads" className={inputClass} />
+                <select value={form.primaryTarget} onChange={(e) => setForm({ ...form, primaryTarget: e.target.value })} required className={inputClass}>
+                  <option value="">Select…</option>
+                  {MUSCLE_GROUPS.map((g) => <option key={g} value={g}>{g}</option>)}
+                  {form.primaryTarget && !(MUSCLE_GROUPS as readonly string[]).includes(form.primaryTarget) && (
+                    <option value={form.primaryTarget}>{form.primaryTarget}</option>
+                  )}
+                </select>
               </Field>
               <Field label="Secondary Target (optional)">
-                <input type="text" value={form.secondaryTarget} onChange={(e) => setForm({ ...form, secondaryTarget: e.target.value })} placeholder="e.g. Glutes" className={inputClass} />
+                <select value={form.secondaryTarget} onChange={(e) => setForm({ ...form, secondaryTarget: e.target.value })} className={inputClass}>
+                  <option value="">None</option>
+                  {MUSCLE_GROUPS.map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
               </Field>
             </div>
             {error && <p className="text-sm text-red-500">{error}</p>}

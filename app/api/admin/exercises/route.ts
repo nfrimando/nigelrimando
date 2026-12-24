@@ -3,7 +3,8 @@ import { getIronSession } from "iron-session";
 import { cookies } from "next/headers";
 import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
-import { exercises } from "@/lib/schema";
+import { exercises, sets } from "@/lib/schema";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -16,7 +17,17 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const rows = await db.select().from(exercises).orderBy(exercises.name);
+  // Includes usage stats so pickers can sort by recency.
+  const rows = await db
+    .select({
+      ...getTableColumns(exercises),
+      setCount: sql<number>`COUNT(${sets.id})`,
+      lastUsed: sql<string | null>`MAX(${sets.date})`,
+    })
+    .from(exercises)
+    .leftJoin(sets, eq(sets.exerciseId, exercises.id))
+    .groupBy(exercises.id)
+    .orderBy(exercises.name);
   return NextResponse.json(rows);
 }
 

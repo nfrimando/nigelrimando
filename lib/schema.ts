@@ -1,11 +1,20 @@
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
+// Normalized muscle groups (app-level convention; not enforced in the DB).
+export const MUSCLE_GROUPS = [
+  "Chest", "Back", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Full Body", "Cardio", "Mobility",
+] as const;
+// What planned/actual count for an exercise.
+export const EXERCISE_TYPES = ["reps", "seconds", "distance"] as const;
+// sets.measure is the load unit only; NULL = bodyweight / no load.
+export const LOAD_UNITS = ["kg", "lbs"] as const;
+
 export const exercises = sqliteTable("exercises", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
-  type: text("type").notNull(), // 'reps' | 'seconds' | 'distance' | etc.
-  primaryTarget: text("primary_target").notNull(),
+  type: text("type").notNull(), // EXERCISE_TYPES: 'reps' | 'seconds' | 'distance' (meters)
+  primaryTarget: text("primary_target").notNull(), // MUSCLE_GROUPS
   secondaryTarget: text("secondary_target"),
   createdAt: integer("created_at")
     .notNull()
@@ -15,22 +24,43 @@ export const exercises = sqliteTable("exercises", {
     .default(sql`(unixepoch())`),
 });
 
+// One training session. Sets hang off it; block/week live here, not on sets.
+export const workouts = sqliteTable(
+  "workouts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    date: text("date").notNull(), // 'YYYY-MM-DD' (PH local)
+    block: text("block"),
+    week: integer("week"),
+    label: text("label"), // e.g. 'Push A'
+    notes: text("notes"),
+    createdAt: integer("created_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => [index("idx_workouts_date").on(t.date)],
+);
+
 export const sets = sqliteTable(
   "sets",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    // Denormalized copy of workouts.date (kept in sync by the API) for cheap date queries.
     date: text("date").notNull(), // 'YYYY-MM-DD'
-    block: text("block").notNull(),
-    week: integer("week").notNull(),
+    workoutId: integer("workout_id").references(() => workouts.id),
     exerciseId: integer("exercise_id")
       .notNull()
       .references(() => exercises.id),
-    planned: real("planned"),
-    actual: real("actual"),
-    measure: text("measure"), // 'kg' | 'lbs' | 'km' | 'reps' | 'seconds' | etc.
-    value: real("value"), // numeric weight/load/distance value
+    exerciseOrder: integer("exercise_order"), // position of the exercise in the workout, 1-based
+    setNumber: integer("set_number"), // 1-based within the exercise
+    planned: real("planned"), // target reps / seconds / meters (per exercises.type)
+    actual: real("actual"), // NULL = not logged yet; 0 = couldn't do it
+    measure: text("measure"), // load unit: LOAD_UNITS or NULL (no load)
+    value: real("value"), // load
     notes: text("notes"),
-    setOrder: integer("set_order"),
     createdAt: integer("created_at")
       .notNull()
       .default(sql`(unixepoch())`),
@@ -41,6 +71,7 @@ export const sets = sqliteTable(
   (t) => [
     index("idx_sets_date").on(t.date),
     index("idx_sets_exercise_id").on(t.exerciseId),
+    index("idx_sets_workout_id").on(t.workoutId),
   ],
 );
 
@@ -48,6 +79,8 @@ export type Exercise = typeof exercises.$inferSelect;
 export type NewExercise = typeof exercises.$inferInsert;
 export type Set = typeof sets.$inferSelect;
 export type NewSet = typeof sets.$inferInsert;
+export type Workout = typeof workouts.$inferSelect;
+export type NewWorkout = typeof workouts.$inferInsert;
 
 export const persons = sqliteTable("persons", {
   id: integer("id").primaryKey({ autoIncrement: true }),

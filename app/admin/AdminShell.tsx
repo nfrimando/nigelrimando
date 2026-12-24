@@ -3,7 +3,7 @@
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import ExercisesSection from "./ExercisesSection";
-import SetsSection from "./SetsSection";
+import WorkoutsSection from "./WorkoutsSection";
 import PadelSetsSection from "./PadelSetsSection";
 import PersonsSection from "./PersonsSection";
 import ThoughtsSection from "./ThoughtsSection";
@@ -14,7 +14,7 @@ import HabitsSection from "./HabitsSection";
 import HabitEntriesSection from "./HabitEntriesSection";
 import JournalQuestionsSection from "./JournalQuestionsSection";
 
-const DAILY_TABS = ["Sets", "Padel Sets", "Thoughts", "Interactions", "Transports", "Expenses", "Habit Entries"] as const;
+const DAILY_TABS = ["Workouts", "Padel Sets", "Thoughts", "Interactions", "Transports", "Expenses", "Habit Entries"] as const;
 const SETUP_TABS = ["Exercises", "Persons", "Habits", "Journal Questions"] as const;
 const ALL_TABS = [...DAILY_TABS, ...SETUP_TABS] as const;
 
@@ -28,7 +28,8 @@ export default function AdminShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const activeTab: Tab = isValidTab(tabParam) ? tabParam : "Sets";
+  // "Sets" was the old name of the Workouts tab; keep old links working.
+  const activeTab: Tab = isValidTab(tabParam) ? tabParam : "Workouts";
 
   function setTab(tab: Tab) {
     router.replace(`/admin?tab=${encodeURIComponent(tab)}`, { scroll: false });
@@ -42,33 +43,33 @@ export default function AdminShell() {
   return (
     <div className="min-h-screen bg-[var(--bg)]">
       <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0 overflow-x-auto scrollbar-none">
             <h1 className="font-heading font-bold text-lg text-[var(--text)]">
               Admin
             </h1>
             <a
               href="/"
-              className="text-xs px-3 py-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
+              className="text-xs px-3 py-1 rounded-[14px] whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
             >
-              ← Back to Home
+              ← <span className="hidden sm:inline">Back to </span>Home
             </a>
             <Link
               href="/admin/analysis"
-              className="text-xs px-3 py-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
+              className="text-xs px-3 py-1 rounded-[14px] whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
             >
               Analysis
             </Link>
             <Link
               href="/admin/journal"
-              className="text-xs px-3 py-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
+              className="text-xs px-3 py-1 rounded-[14px] whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
             >
               Journal
             </Link>
           </div>
           <button
             onClick={handleSignOut}
-            className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+            className="whitespace-nowrap shrink-0 text-sm text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
           >
             Sign out
           </button>
@@ -111,7 +112,7 @@ export default function AdminShell() {
         </nav>
 
         {activeTab === "Exercises" && <ExercisesSection />}
-        {activeTab === "Sets" && <SetsSection />}
+        {activeTab === "Workouts" && <WorkoutsSection />}
         {activeTab === "Padel Sets" && <PadelSetsSection />}
         {activeTab === "Persons" && <PersonsSection />}
         {activeTab === "Thoughts" && <ThoughtsSection />}
