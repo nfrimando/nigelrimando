@@ -228,8 +228,10 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 - **Admin flow (mobile-first):** Admin → Padel lists days. `/admin/padel/[date]` is the "log a day" editor: day
   defaults, match cards with a lineup court (tap a slot to replace someone across the match, ⇄ to swap sides),
   score chips that create the set on tap (no 0–0 rows), and "+ Match" with partner-rotation shortcuts.
-- **Public page:** `/journal/padel?range=3m|1y|all` (default `1y`): form over time, partners & rivals, sessions
-  & videos (`GET /api/journal/padel/days?before&video=1`). People show as nickname, else "First L.", and photos
+- **Public page:** `/journal/padel`, filtered by URL params. Period is one of `range=3m|1y|all` (default `1y`),
+  `month=YYYY-MM`, or `from`/`to` (custom; collapsed in the UI). `venue` and `person` (as partner or opponent)
+  combine with the period, and every stat, chart, board and the sessions feed (`GET /api/journal/padel/days`,
+  same params plus `before` and `video=1`) follows them. People show as nickname, else "First L.", and photos
   only for people with a nickname.
 
 ## Journal (`/admin/journal`)

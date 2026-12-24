@@ -35,7 +35,8 @@ const WIN_SCORES: [number, number][] = [
 ];
 const LOSS_SCORES: [number, number][] = WIN_SCORES.map(([a, b]) => [b, a]);
 
-const cardClass = "bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-5";
+const cardClass = "bg-[var(--surface)] rounded-[16px] border border-[var(--border)] px-3 py-2.5 sm:px-4 sm:py-3";
+const smallInput = `${inputClass} !py-1.5 !px-2.5 !rounded-[10px] text-[13px]`;
 
 function isComplete(l: DraftLineup): l is Lineup {
   return l.partnerId != null && l.opponentLeft != null && l.opponentRight != null;
@@ -50,7 +51,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<PickerTarget | null>(null);
   const [showAddMatch, setShowAddMatch] = useState(false);
-  const [editingDate, setEditingDate] = useState(false);
+  const [editingDay, setEditingDay] = useState(false);
 
   const { date, matches } = detail;
 
@@ -146,7 +147,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
   }
 
   async function moveDay(to: string) {
-    setEditingDate(false);
+    setEditingDay(false);
     if (!to || to === date) return;
     if (allSets.length > 0) {
       if (!confirm(`Move all ${allSets.length} sets to ${formatDay(to, true)}?`)) return;
@@ -186,7 +187,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-5 sm:py-8 flex flex-col gap-4 pb-32">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-5 sm:py-8 flex flex-col gap-2.5 pb-32">
         <div className="flex items-center justify-between gap-3">
           <Link href="/admin?tab=Padel" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] whitespace-nowrap">
             ← Padel days
@@ -194,81 +195,75 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
           <SaveStatus pending={pending} failed={failed} />
         </div>
 
-        {/* Day header */}
+        {/* Day header: one summary line, tap to edit */}
         <section className={cardClass}>
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              {editingDate ? (
-                <input
-                  type="date"
-                  autoFocus
-                  defaultValue={date}
-                  onBlur={(e) => moveDay(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-                  className={inputClass}
-                />
-              ) : (
-                <button onClick={() => setEditingDate(true)} className="text-left group">
-                  <h1 className="font-heading font-bold text-xl text-[var(--text)] tracking-tight">{formatDay(date, true)}</h1>
-                  <span className="text-xs text-[var(--text-muted)] group-hover:text-[var(--accent)]">Change date</span>
-                </button>
-              )}
-            </div>
+          <div className="flex items-baseline justify-between gap-3">
+            <h1 className="font-heading font-bold text-lg text-[var(--text)] tracking-tight">{formatDay(date, true)}</h1>
             {allSets.length > 0 && (
-              <div className="text-right shrink-0">
-                <p className="font-mono text-sm">
-                  <span className="text-[var(--success)]">{wins}W</span>
-                  <span className="text-[var(--text-muted)]"> – </span>
-                  <span className="text-[var(--warm)]">{allSets.length - wins}L</span>
-                </p>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {matches.length} {matches.length === 1 ? "match" : "matches"} · {allSets.length} sets
-                </p>
-              </div>
+              <span className="font-mono text-xs shrink-0">
+                <span className="text-[var(--success)]">{wins}W</span>
+                <span className="text-[var(--text-muted)]"> – </span>
+                <span className="text-[var(--warm)]">{allSets.length - wins}L</span>
+                <span className="text-[var(--text-muted)]"> · {matches.length}M</span>
+              </span>
             )}
           </div>
+          <button
+            onClick={() => setEditingDay((o) => !o)}
+            className="mt-0.5 w-full flex items-center gap-2 text-left text-xs text-[var(--text-muted)] min-h-7"
+          >
+            <span className="truncate flex-1">
+              {[defaults.venue ?? "No venue", defaults.format, defaults.courtNumber ? `Ct ${defaults.courtNumber}` : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="text-[var(--accent)] shrink-0">{editingDay ? "Done" : "Edit"}</span>
+          </button>
 
-          <div className="grid grid-cols-2 gap-3 mt-4">
-            <label className="flex flex-col gap-1 col-span-2">
-              <span className={labelClass}>Venue</span>
+          {editingDay && (
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <input
+                type="date"
+                aria-label="Date"
+                defaultValue={date}
+                onBlur={(e) => moveDay(e.target.value)}
+                className={`${smallInput} col-span-2`}
+              />
               <input
                 list="padel-venues"
+                aria-label="Venue"
                 key={`venue-${defaults.venue}`}
                 defaultValue={defaults.venue ?? ""}
                 onBlur={(e) => setDefaults((d) => ({ ...d, venue: e.target.value.trim() || null }))}
-                className={inputClass}
-                placeholder="Where"
+                className={`${smallInput} col-span-2`}
+                placeholder="Venue"
               />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>Format</span>
               <select
+                aria-label="Format"
                 value={defaults.format ?? ""}
                 onChange={(e) => setDefaults((d) => ({ ...d, format: e.target.value || null }))}
-                className={inputClass}
+                className={smallInput}
               >
-                <option value="">—</option>
+                <option value="">Format —</option>
                 {detail.formats.map((f) => (
                   <option key={f} value={f}>
                     {f}
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>Court</span>
               <input
+                aria-label="Court"
                 key={`court-${defaults.courtNumber}`}
                 defaultValue={defaults.courtNumber ?? ""}
                 onBlur={(e) => setDefaults((d) => ({ ...d, courtNumber: e.target.value.trim() || null }))}
-                className={inputClass}
-                placeholder="e.g. 2"
+                className={smallInput}
+                placeholder="Court"
               />
-            </label>
-            <p className="col-span-2 text-[11px] text-[var(--text-muted)]">
-              Used for new matches. Each set keeps its own venue, format and court.
-            </p>
-          </div>
+              <p className="col-span-2 text-[11px] text-[var(--text-muted)]">
+                Defaults for new matches. Each set keeps its own venue, format and court.
+              </p>
+            </div>
+          )}
           <datalist id="padel-venues">
             {detail.venues.map((v) => (
               <option key={v} value={v} />
@@ -296,10 +291,10 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
 
         {draft && (
           <section className={`${cardClass} border-dashed border-[var(--accent)]/50`}>
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <h2 className="font-heading font-bold text-[15px] text-[var(--text)] tracking-tight">
-                Match {matches.length + 1} <span className="font-sans font-normal text-xs text-[var(--text-muted)]">new</span>
-              </h2>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">M{matches.length + 1}</span>
+              <span className="text-[11px] text-[var(--accent)]">new</span>
+              <span className="flex-1" />
               <TypeToggle value={draft.type} onChange={(type) => setDraft({ ...draft, type })} />
             </div>
             <CourtLineup
@@ -314,17 +309,14 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
                 })
               }
             />
-            <div className="mt-4">
+            <div className="mt-2">
               {isComplete(draft.lineup) ? (
-                <>
-                  <p className={`${labelClass} mb-2`}>Set 1 score: tap to save</p>
-                  <ScorePicker onPick={(w, l) => createMatch(draft, w, l)} />
-                </>
+                <ScorePicker onPick={(w, l) => createMatch(draft, w, l)} />
               ) : (
-                <p className="text-xs text-[var(--text-muted)]">Pick all three players, then tap the first set&apos;s score to save.</p>
+                <p className="text-xs text-[var(--text-muted)]">Pick the players, then tap set 1&apos;s score to save.</p>
               )}
             </div>
-            <button onClick={() => setDraft(null)} className="mt-3 text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+            <button onClick={() => setDraft(null)} className="mt-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-8">
               Discard
             </button>
           </section>
@@ -399,24 +391,41 @@ function MatchCard({
   onDeleteSet: (s: PadelRow) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [openSet, setOpenSet] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false);
   const lineup = lastOf(match);
   const varies = match.sets.some((s) => {
     const l = lineupOf(s);
     return l.mySide !== lineup.mySide || l.opponentLeft !== lineup.opponentLeft;
   });
   const wins = match.sets.filter((s) => s.gamesWon > s.gamesLost).length;
+  const showCourt = new Set(match.sets.map((s) => s.courtNumber)).size > 1;
+  const selected = match.sets.find((s) => s.id === openSet);
 
   return (
     <section className={cardClass}>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <h2 className="font-heading font-bold text-[15px] text-[var(--text)] tracking-tight">
-          Match {index + 1}
-          <span className="font-mono font-normal text-xs text-[var(--text-muted)] ml-2">
-            {wins}–{match.sets.length - wins}
-          </span>
-        </h2>
+      <div className="flex items-center gap-2 mb-2">
+        <span className="font-mono text-[11px] text-[var(--text-muted)]">M{index + 1}</span>
+        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+          {wins}–{match.sets.length - wins}
+        </span>
+        <span className="flex-1" />
         <TypeToggle value={match.type} onChange={onType} />
+        <button
+          onClick={() => setMenu((m) => !m)}
+          aria-label="Match options"
+          className={`w-8 h-8 rounded-[8px] text-[var(--text-muted)] transition-colors ${menu ? "bg-[var(--surface-alt)]" : "hover:bg-[var(--surface-alt)]"}`}
+        >
+          ⋯
+        </button>
       </div>
+      {menu && (
+        <div className="flex justify-end mb-2 -mt-1">
+          <button onClick={onDelete} className="text-xs text-red-500/80 hover:text-red-500 min-h-8 px-2">
+            Delete match
+          </button>
+        </div>
+      )}
 
       <CourtLineup
         lineup={lineup}
@@ -425,64 +434,92 @@ function MatchCard({
         onSwapSides={onSwapSides}
         onSwapOpponents={onSwapOpponents}
       />
-      {varies && (
-        <p className="text-[11px] text-[var(--text-muted)] mt-2">
-          Sides differ between sets; shown as in the last set. Swaps flip every set.
-        </p>
-      )}
+      {varies && <p className="text-[11px] text-[var(--text-muted)] mt-1">Sides differ by set; shown as the last set.</p>}
 
-      <ul className="mt-4 flex flex-col divide-y divide-[var(--border)]">
-        {match.sets.map((s) => (
-          <SetRow key={s.id} set={s} formats={formats} onPatch={(p) => onPatchSet(s, p)} onDelete={() => onDeleteSet(s)} />
-        ))}
-      </ul>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {match.sets.map((s) => {
+          const won = s.gamesWon > s.gamesLost;
+          const active = openSet === s.id;
+          return (
+            <button
+              key={s.id}
+              onClick={() => {
+                setAdding(false);
+                setOpenSet(active ? null : s.id);
+              }}
+              aria-label={`Set ${s.setNumber}: ${s.gamesWon}–${s.gamesLost}`}
+              className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-[10px] border font-mono text-sm transition-colors duration-200 ${
+                won
+                  ? "text-[var(--success)] border-[var(--success)]/30 bg-[var(--success)]/5"
+                  : "text-[var(--warm)] border-[var(--warm)]/30 bg-[var(--warm)]/5"
+              } ${active ? "ring-2 ring-[var(--accent)]/40" : ""}`}
+            >
+              {s.gamesWon}–{s.gamesLost}
+              {showCourt && s.courtNumber && <span className="text-[10px] text-[var(--text-muted)]">c{s.courtNumber}</span>}
+              {s.videoUrl && <span className="text-[10px] text-[var(--accent)]">▶</span>}
+            </button>
+          );
+        })}
+        {!adding && (
+          <button
+            onClick={() => {
+              setOpenSet(null);
+              setAdding(true);
+            }}
+            className="h-9 px-3 rounded-[10px] border border-dashed border-[var(--border)] text-xs text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
+          >
+            + Set
+          </button>
+        )}
+      </div>
 
-      {adding ? (
-        <div className="mt-3 pt-3 border-t border-[var(--border)]">
-          <p className={`${labelClass} mb-2`}>Set {match.sets.length + 1} score: tap to save</p>
+      {adding && (
+        <div className="mt-2">
           <ScorePicker
             onPick={(w, l) => {
               setAdding(false);
               onAddSet(w, l);
             }}
+            onCancel={() => setAdding(false)}
           />
-          <button onClick={() => setAdding(false)} className="mt-3 text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
-            Cancel
-          </button>
         </div>
-      ) : (
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <button onClick={() => setAdding(true)} className={secondaryBtn}>
-            + Set
-          </button>
-          <button onClick={onDelete} className="text-xs text-[var(--text-muted)] hover:text-red-500 px-2 min-h-11">
-            Delete match
-          </button>
-        </div>
+      )}
+
+      {selected && (
+        <SetDetail
+          key={selected.id}
+          set={selected}
+          formats={formats}
+          onPatch={(p) => onPatchSet(selected, p)}
+          onDelete={() => {
+            setOpenSet(null);
+            onDeleteSet(selected);
+          }}
+          onClose={() => setOpenSet(null)}
+        />
       )}
     </section>
   );
 }
 
 function TypeToggle({ value, onChange }: { value: PadelMatchType; onChange: (t: PadelMatchType) => void }) {
+  const comp = value === "competitive";
   return (
-    <div className="inline-flex rounded-[12px] bg-[var(--surface-alt)] p-0.5 shrink-0">
-      {(["friendly", "competitive"] as const).map((t) => (
-        <button
-          key={t}
-          onClick={() => t !== value && onChange(t)}
-          className={`px-3 py-1.5 rounded-[10px] text-xs font-medium capitalize transition-colors duration-200 ${
-            t === value ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text)]"
-          }`}
-        >
-          {t}
-        </button>
-      ))}
-    </div>
+    <button
+      onClick={() => onChange(comp ? "friendly" : "competitive")}
+      title="Tap to switch friendly / competitive"
+      className={`h-7 px-2.5 rounded-full text-[11px] font-medium border transition-colors duration-200 ${
+        comp
+          ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+          : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+      }`}
+    >
+      {comp ? "Competitive" : "Friendly"}
+    </button>
   );
 }
 
-/** Them on top, us at the bottom, each row as Left | Right. */
+/** Two slim rows: opponents ("vs") over us ("w/"), each as Left | Right. */
 function CourtLineup({
   lineup,
   nameOf,
@@ -496,43 +533,39 @@ function CourtLineup({
   onSwapSides: () => void;
   onSwapOpponents: () => void;
 }) {
-  const me = <SlotButton side="L/R" label="You" me />;
+  const me = <Pill me label="You" side={lineup.mySide} />;
+  const partnerSide = lineup.mySide === "left" ? "right" : "left";
   const partner = (
-    <SlotButton
-      side={lineup.mySide === "left" ? "R" : "L"}
-      label={nameOf(lineup.partnerId)}
-      onClick={() => onSlot("partnerId", lineup.partnerId, "Partner")}
-    />
+    <Pill side={partnerSide} label={nameOf(lineup.partnerId)} onClick={() => onSlot("partnerId", lineup.partnerId, "Partner")} />
   );
+  const rowLabel = "w-6 shrink-0 text-[10px] uppercase tracking-wide text-[var(--text-muted)] text-center";
   return (
-    <div className="rounded-[14px] bg-[var(--surface-alt)] p-2 flex flex-col gap-1.5">
-      <div className="flex items-center gap-1.5">
-        <SlotButton side="L" label={nameOf(lineup.opponentLeft)} onClick={() => onSlot("opponentLeft", lineup.opponentLeft, "Opponent, left")} />
+    <div className="rounded-[12px] bg-[var(--surface-alt)] p-1 flex flex-col gap-1">
+      <div className="flex items-center gap-1">
+        <span className={rowLabel}>vs</span>
+        <Pill side="left" label={nameOf(lineup.opponentLeft)} onClick={() => onSlot("opponentLeft", lineup.opponentLeft, "Opponent, left")} />
+        <Pill side="right" label={nameOf(lineup.opponentRight)} onClick={() => onSlot("opponentRight", lineup.opponentRight, "Opponent, right")} />
         <SwapButton onClick={onSwapOpponents} label="Swap opponents' sides" />
-        <SlotButton side="R" label={nameOf(lineup.opponentRight)} onClick={() => onSlot("opponentRight", lineup.opponentRight, "Opponent, right")} />
       </div>
-      <div className="flex items-center gap-2 px-1" aria-hidden>
-        <span className="h-px flex-1 bg-[var(--border)]" />
-        <span className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">net</span>
-        <span className="h-px flex-1 bg-[var(--border)]" />
-      </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1">
+        <span className={rowLabel}>w/</span>
         {lineup.mySide === "left" ? me : partner}
-        <SwapButton onClick={onSwapSides} label="Swap sides with partner" />
         {lineup.mySide === "left" ? partner : me}
+        <SwapButton onClick={onSwapSides} label="Swap sides with partner" />
       </div>
     </div>
   );
 }
 
-function SlotButton({ side, label, me, onClick }: { side: string; label?: string; me?: boolean; onClick?: () => void }) {
-  const base = "flex-1 min-w-0 min-h-11 rounded-[12px] px-3 py-2 text-left text-sm transition-colors duration-200";
+function Pill({ side, label, me, onClick }: { side: "left" | "right"; label?: string; me?: boolean; onClick?: () => void }) {
+  const base = "flex-1 min-w-0 h-9 rounded-[9px] px-2.5 text-sm truncate text-left transition-colors duration-200";
+  const tag = <span className="text-[10px] opacity-60 mr-1">{side === "left" ? "L" : "R"}</span>;
   if (me) {
     return (
-      <div className={`${base} bg-[var(--accent)] text-white`}>
-        <span className="block text-[10px] opacity-70 uppercase tracking-wide">Me</span>
-        <span className="block truncate font-medium">{label}</span>
-      </div>
+      <span className={`${base} bg-[var(--accent)] text-white font-medium leading-9`}>
+        {tag}
+        {label}
+      </span>
     );
   }
   return (
@@ -544,8 +577,8 @@ function SlotButton({ side, label, me, onClick }: { side: string; label?: string
           : "border border-dashed border-[var(--accent)]/60 text-[var(--accent)] hover:bg-[var(--surface)]"
       }`}
     >
-      <span className="block text-[10px] text-[var(--text-muted)] uppercase tracking-wide">{side === "L" ? "Left" : "Right"}</span>
-      <span className="block truncate font-medium">{label ?? "Pick player"}</span>
+      {tag}
+      {label ?? "Pick"}
     </button>
   );
 }
@@ -556,7 +589,7 @@ function SwapButton({ onClick, label }: { onClick: () => void; label: string }) 
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="w-9 h-11 shrink-0 rounded-[10px] text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface)] transition-colors duration-200"
+      className="w-8 h-9 shrink-0 rounded-[9px] text-sm text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface)] transition-colors duration-200"
     >
       ⇄
     </button>
@@ -565,136 +598,82 @@ function SwapButton({ onClick, label }: { onClick: () => void; label: string }) 
 
 // ── Sets ─────────────────────────────────────────────────────────────────────
 
-function SetRow({
+function SetDetail({
   set,
   formats,
   onPatch,
   onDelete,
+  onClose,
 }: {
   set: PadelRow;
   formats: string[];
   onPatch: (p: SetPatch) => void;
   onDelete: () => void;
+  onClose: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const won = set.gamesWon > set.gamesLost;
+  // Uncontrolled inputs: each is keyed on its saved value (key={...}) so a server change resyncs it.
+  const text = (k: "courtNumber" | "videoUrl" | "venue" | "notes") => ({
+    defaultValue: set[k] ?? "",
+    onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+      const v = e.target.value.trim() || null;
+      if (v !== set[k]) onPatch({ [k]: v });
+    },
+  });
 
   return (
-    <li className="py-2.5">
-      <div className="flex items-center gap-2">
-        <span className="font-mono text-[11px] text-[var(--text-muted)] w-6 shrink-0">S{set.setNumber}</span>
-        <button
-          onClick={() => setOpen((o) => !o)}
-          className={`font-mono text-base font-medium min-h-11 px-3 rounded-[12px] border transition-colors duration-200 ${
-            won
-              ? "text-[var(--success)] border-[var(--success)]/30 bg-[var(--success)]/5"
-              : "text-[var(--warm)] border-[var(--warm)]/30 bg-[var(--warm)]/5"
-          }`}
-        >
-          {set.gamesWon}–{set.gamesLost}
-        </button>
-        <label className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[11px] text-[var(--text-muted)]">Ct</span>
-          <input
-            key={`ct-${set.courtNumber}`}
-            defaultValue={set.courtNumber ?? ""}
-            onBlur={(e) => {
-              const v = e.target.value.trim() || null;
-              if (v !== set.courtNumber) onPatch({ courtNumber: v });
-            }}
-            className={`${inputClass} !w-16 !py-1.5 text-center`}
-            aria-label="Court"
-          />
-        </label>
-        <span className="flex-1" />
-        {set.videoUrl && (
-          <a
-            href={set.videoUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-9 h-11 inline-flex items-center justify-center rounded-[10px] text-[var(--accent)] hover:bg-[var(--surface-alt)]"
-            aria-label="Open video"
-          >
-            ▶
-          </a>
-        )}
-        <button
-          onClick={() => setOpen((o) => !o)}
-          aria-label={open ? "Close set details" : "Set details"}
-          className={`w-9 h-11 rounded-[10px] transition-colors duration-200 ${open ? "bg-[var(--surface-alt)] text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-alt)]"}`}
-        >
-          ⋯
+    <div className="mt-2 rounded-[12px] border border-[var(--border)] p-2 flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[11px] text-[var(--text-muted)]">Set {set.setNumber}</span>
+        <button onClick={onClose} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-7 px-1">
+          Done
         </button>
       </div>
-
-      {open && (
-        <div className="mt-3 flex flex-col gap-3 pl-8">
-          <ScorePicker current={[set.gamesWon, set.gamesLost]} onPick={(w, l) => onPatch({ gamesWon: w, gamesLost: l })} />
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Video URL</span>
-            <input
-              type="url"
-              inputMode="url"
-              key={`v-${set.videoUrl}`}
-              defaultValue={set.videoUrl ?? ""}
-              onBlur={(e) => {
-                const v = e.target.value.trim() || null;
-                if (v !== set.videoUrl) onPatch({ videoUrl: v });
-              }}
-              placeholder="Paste a link"
-              className={inputClass}
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1 col-span-2 sm:col-span-1">
-              <span className={labelClass}>Venue</span>
-              <input
-                list="padel-venues"
-                key={`ve-${set.venue}`}
-                defaultValue={set.venue ?? ""}
-                onBlur={(e) => {
-                  const v = e.target.value.trim() || null;
-                  if (v !== set.venue) onPatch({ venue: v });
-                }}
-                className={inputClass}
-              />
-            </label>
-            <label className="flex flex-col gap-1 col-span-2 sm:col-span-1">
-              <span className={labelClass}>Format</span>
-              <select value={set.format ?? ""} onChange={(e) => onPatch({ format: e.target.value || null })} className={inputClass}>
-                <option value="">—</option>
-                {[...new Set([...(set.format ? [set.format] : []), ...formats])].map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Notes</span>
-            <textarea
-              rows={2}
-              key={`n-${set.notes}`}
-              defaultValue={set.notes ?? ""}
-              onBlur={(e) => {
-                const v = e.target.value.trim() || null;
-                if (v !== set.notes) onPatch({ notes: v });
-              }}
-              className={inputClass}
-            />
-          </label>
-          <button onClick={onDelete} className="self-start text-xs text-[var(--text-muted)] hover:text-red-500 min-h-9">
-            Delete set
-          </button>
-        </div>
-      )}
-    </li>
+      <ScorePicker current={[set.gamesWon, set.gamesLost]} onPick={(w, l) => onPatch({ gamesWon: w, gamesLost: l })} />
+      <div className="grid grid-cols-[4.5rem_1fr] gap-1.5">
+        <input aria-label="Court" placeholder="Court" className={smallInput} key={`courtNumber-${set.courtNumber}`} {...text("courtNumber")} />
+        <input type="url" inputMode="url" aria-label="Video URL" placeholder="Video URL" className={smallInput} key={`videoUrl-${set.videoUrl}`} {...text("videoUrl")} />
+        <input list="padel-venues" aria-label="Venue" placeholder="Venue" className={`${smallInput} col-span-2 sm:col-span-1`} key={`venue-${set.venue}`} {...text("venue")} />
+        <select
+          aria-label="Format"
+          value={set.format ?? ""}
+          onChange={(e) => onPatch({ format: e.target.value || null })}
+          className={`${smallInput} col-span-2 sm:col-span-1`}
+        >
+          <option value="">Format —</option>
+          {[...new Set([...(set.format ? [set.format] : []), ...formats])].map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+        <input aria-label="Notes" placeholder="Notes" className={`${smallInput} col-span-2`} key={`notes-${set.notes}`} {...text("notes")} />
+      </div>
+      <div className="flex items-center justify-between">
+        {set.videoUrl ? (
+          <a href={set.videoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[var(--accent)] hover:underline min-h-7 inline-flex items-center">
+            ▶ Open video
+          </a>
+        ) : (
+          <span />
+        )}
+        <button onClick={onDelete} className="text-xs text-[var(--text-muted)] hover:text-red-500 min-h-7 px-1">
+          Delete set
+        </button>
+      </div>
+    </div>
   );
 }
 
 /** Common final scores as chips, plus steppers for anything else (e.g. an unfinished 5–4). */
-function ScorePicker({ current, onPick }: { current?: [number, number]; onPick: (won: number, lost: number) => void }) {
+function ScorePicker({
+  current,
+  onPick,
+  onCancel,
+}: {
+  current?: [number, number];
+  onPick: (won: number, lost: number) => void;
+  onCancel?: () => void;
+}) {
   const [other, setOther] = useState(false);
   const [w, setW] = useState(current?.[0] ?? 0);
   const [l, setL] = useState(current?.[1] ?? 0);
@@ -704,7 +683,7 @@ function ScorePicker({ current, onPick }: { current?: [number, number]; onPick: 
     <button
       key={`${a}-${b}`}
       onClick={() => onPick(a, b)}
-      className={`font-mono text-sm min-h-10 rounded-[10px] border transition-colors duration-200 ${
+      className={`font-mono text-xs h-8 rounded-[8px] border transition-colors duration-200 ${
         isCurrent(a, b)
           ? won
             ? "bg-[var(--success)] text-white border-[var(--success)]"
@@ -719,35 +698,42 @@ function ScorePicker({ current, onPick }: { current?: [number, number]; onPick: 
   );
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <div className="grid grid-cols-7 gap-1">{WIN_SCORES.map(([a, b]) => chip(a, b, true))}</div>
       <div className="grid grid-cols-7 gap-1">{LOSS_SCORES.map(([a, b]) => chip(a, b, false))}</div>
       {other ? (
-        <div className="flex items-center gap-2 mt-1 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <Stepper label="Us" value={w} onChange={setW} />
           <Stepper label="Them" value={l} onChange={setL} />
-          <button onClick={() => onPick(w, l)} disabled={w === l && w === 0} className={`${primaryBtn} !min-h-10 !px-4`}>
+          <button onClick={() => onPick(w, l)} disabled={w === l && w === 0} className={`${primaryBtn} !min-h-8 !px-3 !text-xs`}>
             Save {w}–{l}
           </button>
         </div>
       ) : (
-        <button onClick={() => setOther(true)} className="self-start text-xs text-[var(--accent)] hover:underline mt-0.5">
-          Other score…
-        </button>
+        <div className="flex items-center gap-3">
+          <button onClick={() => setOther(true)} className="text-xs text-[var(--accent)] hover:underline min-h-7">
+            Other score…
+          </button>
+          {onCancel && (
+            <button onClick={onCancel} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-7">
+              Cancel
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
 }
 
 function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
-  const btn = "w-9 h-10 rounded-[10px] bg-[var(--surface-alt)] text-[var(--text)] hover:bg-[var(--border)] transition-colors";
+  const btn = "w-8 h-8 rounded-[8px] bg-[var(--surface-alt)] text-[var(--text)] hover:bg-[var(--border)] transition-colors";
   return (
     <div className="flex items-center gap-1">
-      <span className="text-[11px] text-[var(--text-muted)] w-9">{label}</span>
+      <span className="text-[11px] text-[var(--text-muted)] w-8">{label}</span>
       <button onClick={() => onChange(Math.max(0, value - 1))} className={btn} aria-label={`${label} minus`}>
         −
       </button>
-      <span className="font-mono text-base w-6 text-center">{value}</span>
+      <span className="font-mono text-sm w-5 text-center">{value}</span>
       <button onClick={() => onChange(Math.min(30, value + 1))} className={btn} aria-label={`${label} plus`}>
         +
       </button>

@@ -14,7 +14,16 @@ function dayLabel(date: string): string {
   });
 }
 
-export default function Sessions({ initial, initialHasMore }: { initial: SessionDay[]; initialHasMore: boolean }) {
+/** `query` is the page's filter as a query string; the parent re-keys this component when it changes. */
+export default function Sessions({
+  initial,
+  initialHasMore,
+  query,
+}: {
+  initial: SessionDay[];
+  initialHasMore: boolean;
+  query: string;
+}) {
   const [days, setDays] = useState(initial);
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [videoOnly, setVideoOnly] = useState(false);
@@ -22,7 +31,7 @@ export default function Sessions({ initial, initialHasMore }: { initial: Session
 
   async function fetchDays(opts: { before?: string; video: boolean; append: boolean }) {
     setLoading(true);
-    const qs = new URLSearchParams();
+    const qs = new URLSearchParams(query);
     if (opts.before) qs.set("before", opts.before);
     if (opts.video) qs.set("video", "1");
     try {
@@ -100,9 +109,7 @@ function MatchLine({ match }: { match: SessionMatch }) {
   return (
     <li className="py-2.5 border-t border-[var(--border)] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
       <div className="flex items-center gap-2 min-w-0 flex-1">
-        <span className="flex -space-x-1.5 shrink-0">
-          <Avatar person={match.partner} size={24} />
-        </span>
+        <Avatar person={match.partner} size={24} />
         <p className="text-sm text-[var(--text)] min-w-0 truncate">
           <span className="text-[var(--text-muted)]">w/</span> {match.partner.name}{" "}
           <span className="text-[var(--text-muted)]">vs</span> {a.name} &amp; {b.name}

@@ -3,12 +3,24 @@ import { loadSessions } from "@/lib/padel";
 
 export const dynamic = "force-dynamic";
 
-/** Public sessions feed: ?before=YYYY-MM-DD&video=1 */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Public sessions feed: ?before&from&to&venue&person&video=1 */
 export async function GET(req: NextRequest) {
-  const before = req.nextUrl.searchParams.get("before") ?? undefined;
-  if (before && !/^\d{4}-\d{2}-\d{2}$/.test(before)) {
-    return NextResponse.json({ error: "Bad date" }, { status: 400 });
-  }
-  const videoOnly = req.nextUrl.searchParams.get("video") === "1";
-  return NextResponse.json(await loadSessions({ before, videoOnly }));
+  const q = req.nextUrl.searchParams;
+  const date = (k: string) => {
+    const v = q.get(k);
+    return v && DATE_RE.test(v) ? v : undefined;
+  };
+  const person = Number(q.get("person"));
+  return NextResponse.json(
+    await loadSessions({
+      before: date("before"),
+      from: date("from"),
+      to: date("to"),
+      venue: q.get("venue") || undefined,
+      person: q.get("person") && Number.isInteger(person) ? person : undefined,
+      videoOnly: q.get("video") === "1",
+    }),
+  );
 }

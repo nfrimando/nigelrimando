@@ -1,14 +1,16 @@
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { padelMatches, padelSets, persons } from "@/lib/schema";
 import {
   MY_PERSON_ID,
   PADEL_FORMATS,
   groupDays,
+  inFilter,
   peopleIn,
   toSessions,
   type MatchGroup,
   type PadelRow,
+  type PadelFilter,
   type PersonRef,
 } from "@/lib/padel-core";
 
@@ -59,14 +61,23 @@ export async function loadPersons(ids?: number[]): Promise<Map<number, PersonRef
   return new Map(rows.map((p) => [p.id, p]));
 }
 
-/** Most recent play dates, newest first, optionally before a date / only days with video. */
-export async function recentDays(opts: { before?: string; limit: number; videoOnly?: boolean }): Promise<string[]> {
+/** Most recent play dates, newest first, matching the filter (and only days with video if asked). */
+export async function recentDays(
+  opts: { before?: string; limit: number; videoOnly?: boolean } & PadelFilter,
+): Promise<string[]> {
+  const p = opts.person;
   const rows = await db
     .select({ date: padelSets.date })
     .from(padelSets)
     .where(
       and(
         opts.before ? lt(padelSets.date, opts.before) : undefined,
+        opts.from ? gte(padelSets.date, opts.from) : undefined,
+        opts.to ? lte(padelSets.date, opts.to) : undefined,
+        opts.venue ? eq(padelSets.venue, opts.venue) : undefined,
+        p != null
+          ? sql`${p} IN (${padelSets.teammateLeft}, ${padelSets.teammateRight}, ${padelSets.opponentLeft}, ${padelSets.opponentRight})`
+          : undefined,
         opts.videoOnly ? sql`${padelSets.videoUrl} IS NOT NULL AND ${padelSets.videoUrl} <> ''` : undefined,
       ),
     )
@@ -224,11 +235,12 @@ export async function daySummaries(page: number, limit: number): Promise<{ data:
 
 // ── Public sessions feed ─────────────────────────────────────────────────────
 
-export async function loadSessions(opts: { before?: string; videoOnly?: boolean; limit?: number } = {}) {
+export async function loadSessions(opts: { before?: string; videoOnly?: boolean; limit?: number } & PadelFilter = {}) {
   const limit = opts.limit ?? 6;
-  const dates = await recentDays({ before: opts.before, videoOnly: opts.videoOnly, limit: limit + 1 });
+  const dates = await recentDays({ ...opts, limit: limit + 1 });
   const page = dates.slice(0, limit);
-  const rows = page.length ? await loadRows({ dates: page }) : [];
+  // Days are picked by the filter; within a day, show only the sets that match it too.
+  const rows = page.length ? (await loadRows({ dates: page })).filter((r) => inFilter(r, opts)) : [];
   const people = await loadPersons(peopleIn(rows));
   return { days: toSessions(groupDays(rows), people), hasMore: dates.length > limit };
 }

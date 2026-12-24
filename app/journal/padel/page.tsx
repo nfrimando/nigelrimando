@@ -2,26 +2,27 @@ import Link from "next/link";
 import {
   bucketize,
   computeStats,
+  filterQuery,
+  inFilter,
   loadPersons,
   loadRows,
   loadSessions,
   peopleIn,
   publicPerson,
+  type Bucket,
+  type PadelFilter,
   type PersonStat,
-  type PersonRef,
 } from "@/lib/padel";
+import FilterBar, { type FilterState, type Preset } from "./FilterBar";
 import FormChart from "./FormChart";
 import PeopleBoard, { type BoardRow } from "./PeopleBoard";
 import Sessions from "./Sessions";
 
 export const dynamic = "force-dynamic";
 
-const RANGES = {
-  "3m": { label: "3 months", months: 3 },
-  "1y": { label: "12 months", months: 12 },
-  all: { label: "All time", months: null },
-} as const;
-type Range = keyof typeof RANGES;
+const PRESET_LABEL: Record<Preset, string> = { "3m": "Last 3 months", "1y": "Last 12 months", all: "All time" };
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 function todayPH(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
@@ -46,36 +47,96 @@ function monthLabel(key: string): string {
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-export default async function PadelJournalPage({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
-  const rangeParam = (await searchParams).range;
-  const range: Range = rangeParam && rangeParam in RANGES ? (rangeParam as Range) : "1y";
-  const today = todayPH();
-  const year = today.slice(0, 4);
-  const t = parse(today);
-  const months = RANGES[range].months;
-  // 3 months: a rolling window (charted by week). 12 months: whole calendar months, this one included.
-  const from = !months
-    ? undefined
-    : range === "3m"
-      ? ymd(new Date(t.getFullYear(), t.getMonth() - months, t.getDate() + 1))
-      : ymd(new Date(t.getFullYear(), t.getMonth() - (months - 1), 1));
+type Params = { range?: string; month?: string; from?: string; to?: string; venue?: string; person?: string };
 
-  const [allRows, sessions] = await Promise.all([loadRows(), loadSessions()]);
-  const rows = from ? allRows.filter((r) => r.date >= from) : allRows;
-  const people = await loadPersons(peopleIn(rows));
+/** Resolve the URL into a filter (dates + venue + person) and how to describe and chart it. */
+function resolve(p: Params, today: string) {
+  const t = parse(today);
+  const person = p.person && /^\d+$/.test(p.person) ? Number(p.person) : null;
+  const state: FilterState = { preset: null, month: null, from: null, to: null, venue: p.venue || null, person };
+  let from: string | undefined;
+  let to: string | undefined;
+  let label: string;
+
+  if (p.month && MONTH_RE.test(p.month)) {
+    const [y, m] = p.month.split("-").map(Number);
+    state.month = p.month;
+    from = `${p.month}-01`;
+    to = ymd(new Date(y, m, 0));
+    label = monthLabel(p.month);
+  } else if ((p.from && DATE_RE.test(p.from)) || (p.to && DATE_RE.test(p.to))) {
+    from = p.from && DATE_RE.test(p.from) ? p.from : undefined;
+    to = p.to && DATE_RE.test(p.to) ? p.to : undefined;
+    if (from && to && from > to) [from, to] = [to, from];
+    state.from = from ?? null;
+    state.to = to ?? null;
+    label = from && to ? `${shortDate(from)} – ${shortDate(to)}` : from ? `Since ${shortDate(from)}` : `Until ${shortDate(to!)}`;
+  } else {
+    const preset: Preset = p.range === "3m" || p.range === "all" ? p.range : "1y";
+    state.preset = preset;
+    label = PRESET_LABEL[preset];
+    // 3 months: a rolling window. 12 months: whole calendar months, this one included.
+    if (preset === "3m") from = ymd(new Date(t.getFullYear(), t.getMonth() - 3, t.getDate() + 1));
+    if (preset === "1y") from = ymd(new Date(t.getFullYear(), t.getMonth() - 11, 1));
+  }
+
+  const filter: PadelFilter = { from, to, venue: state.venue ?? undefined, person: person ?? undefined };
+  return { state, filter, label };
+}
+
+/** Best week/month by win rate, among buckets with enough sets to mean something. */
+function bestBucket(buckets: Bucket[], min: number): Bucket | null {
+  return buckets.filter((b) => b.sets >= min).sort((a, b) => (b.winRate ?? 0) - (a.winRate ?? 0) || b.sets - a.sets)[0] ?? null;
+}
+
+export default async function PadelJournalPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const today = todayPH();
+  const t = parse(today);
+  const { state, filter, label } = resolve(await searchParams, today);
+
+  const [allRows, sessions] = await Promise.all([loadRows(), loadSessions(filter)]);
+  const people = await loadPersons(peopleIn(allRows));
+  const rows = allRows.filter((r) => inFilter(r, filter));
   const stats = computeStats(rows);
 
-  const lastDate = allRows[allRows.length - 1]?.date ?? null;
+  // Filter options, busiest first.
+  const count = <K,>(keys: K[]) => {
+    const m = new Map<K, number>();
+    for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  const monthOptions = [...new Set(allRows.map((r) => r.date.slice(0, 7)))]
+    .sort()
+    .reverse()
+    .map((m) => ({ value: m, label: monthLabel(m) }));
+  const venueOptions = count(allRows.map((r) => r.venue).filter((v): v is string => !!v)).map(([v, n]) => ({
+    value: v,
+    label: `${v} (${n})`,
+  }));
+  const personOptions = count(allRows.flatMap((r) => [r.teammateLeft, r.teammateRight, r.opponentLeft, r.opponentRight]))
+    .filter(([id, n]) => id !== 292 && (n >= 3 || id === state.person))
+    .map(([id, n]) => ({ value: id, label: `${publicPerson(people.get(id), id).name} (${n})` }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const personName = state.person != null ? publicPerson(people.get(state.person), state.person).name : null;
+  const scope = [label, state.venue ? `at ${state.venue}` : null, personName ? `with or against ${personName}` : null]
+    .filter(Boolean)
+    .join(" · ");
+
+  const lastDate = rows[rows.length - 1]?.date ?? null;
   const daysSince = lastDate ? Math.max(0, Math.round((t.getTime() - parse(lastDate).getTime()) / 86_400_000)) : null;
-  const yearRows = allRows.filter((r) => r.date.startsWith(year));
-  const daysThisYear = new Set(yearRows.map((r) => r.date)).size;
+  const days = new Set(rows.map((r) => r.date)).size;
 
-  const period = range === "3m" ? "week" : "month";
-  const buckets = rows.length ? bucketize(rows, period, from ?? rows[0].date, today) : [];
-  const minSets = range === "3m" ? 5 : 10;
+  // Chart by week for short spans (a month, 3 months, a short custom range), else by month.
+  const start = filter.from ?? rows[0]?.date ?? today;
+  const end = filter.to && filter.to < today ? filter.to : today;
+  const spanDays = (parse(end).getTime() - parse(start).getTime()) / 86_400_000;
+  const period = spanDays <= 120 ? "week" : "month";
+  const buckets = rows.length ? bucketize(rows, period, start, end) : [];
+  const best = bestBucket(buckets, period === "week" ? 5 : 10);
+  const minSets = rows.length <= 150 ? 3 : rows.length <= 400 ? 5 : 10;
+  const query = filterQuery(filter).toString();
 
-  const toBoard = (list: PersonStat[]): BoardRow[] =>
-    list.map((p) => ({ ...p, ...publicPerson(people.get(p.id) as PersonRef | undefined, p.id) }));
+  const toBoard = (list: PersonStat[]): BoardRow[] => list.map((p) => ({ ...p, ...publicPerson(people.get(p.id), p.id) }));
 
   const streak = stats.currentStreak;
 
@@ -83,43 +144,30 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
     <div className="min-h-screen bg-[var(--bg)] px-4 py-8 sm:py-12">
       <div className="max-w-[760px] mx-auto flex flex-col gap-8">
         {/* Header */}
-        <div>
-          <Link href="/" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] transition-colors">
-            ← Home
-          </Link>
-          <div className="flex items-end justify-between gap-4 flex-wrap mt-3">
-            <div>
-              <h1 className="font-heading font-bold text-2xl text-[var(--text)] tracking-tight">Padel journal</h1>
-              <p className="text-sm text-[var(--text-muted)] mt-1">
-                Every set I&apos;ve played since {allRows[0] ? shortDate(allRows[0].date) : "the start"}: who with, who against, and how it went.
-              </p>
-            </div>
-            <nav className="inline-flex rounded-[12px] bg-[var(--surface-alt)] p-0.5" aria-label="Range">
-              {(Object.keys(RANGES) as Range[]).map((r) => (
-                <Link
-                  key={r}
-                  href={r === "1y" ? "/journal/padel" : `/journal/padel?range=${r}`}
-                  scroll={false}
-                  aria-current={r === range ? "page" : undefined}
-                  className={`px-3 py-1.5 rounded-[10px] text-xs font-medium transition-colors duration-200 ${
-                    r === range ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  {RANGES[r].label}
-                </Link>
-              ))}
-            </nav>
+        <div className="flex flex-col gap-4">
+          <div>
+            <Link href="/" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] transition-colors">
+              ← Home
+            </Link>
+            <h1 className="font-heading font-bold text-2xl text-[var(--text)] tracking-tight mt-3">Padel journal</h1>
+            <p className="text-sm text-[var(--text-muted)] mt-1">
+              Every set I&apos;ve played since {allRows[0] ? shortDate(allRows[0].date) : "the start"}: who with, who against, and how it went.
+            </p>
           </div>
+          <FilterBar key={query} state={state} months={monthOptions} venues={venueOptions} people={personOptions} />
+          <p className="text-xs text-[var(--text-muted)]">
+            Showing <span className="text-[var(--text)]">{scope}</span>: {rows.length.toLocaleString()} sets
+          </p>
         </div>
 
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           <StatCard
-            label={`Win rate · ${RANGES[range].label}`}
+            label="Win rate"
             value={rows.length ? pct(stats.overall.winRate) : "—"}
             sub={`${stats.overall.wins}W – ${stats.overall.losses}L sets`}
           />
-          <StatCard label={`Days played · ${year}`} value={daysThisYear.toLocaleString()} sub={`${yearRows.length.toLocaleString()} sets`} />
+          <StatCard label="Days played" value={days.toLocaleString()} sub={`${rows.length.toLocaleString()} sets`} />
           <div className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-5">
             <p className="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-widest mb-2">Last 10 sets</p>
             <div className="flex gap-1 flex-wrap" aria-label={stats.form.map((w) => (w ? "W" : "L")).join(" ")}>
@@ -133,6 +181,7 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
                   {w ? "W" : "L"}
                 </span>
               ))}
+              {stats.form.length === 0 && <span className="text-sm text-[var(--text-muted)]">—</span>}
             </div>
             {streak && (
               <p className="text-xs text-[var(--text-muted)] mt-2">
@@ -140,20 +189,29 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
               </p>
             )}
           </div>
-          <StatCard
-            label="Last played"
-            value={daysSince === null ? "—" : daysSince === 0 ? "Today" : `${daysSince}d ago`}
-            sub={lastDate ? shortDate(lastDate) : undefined}
-          />
+          {filter.to && filter.to < today ? (
+            // A closed period (a past month or range): lead with the date, not "240d ago".
+            <StatCard
+              label="Last session"
+              value={lastDate ? shortDate(lastDate, false) : "—"}
+              sub={lastDate ? `${lastDate.slice(0, 4)} · ${daysSince}d ago` : undefined}
+            />
+          ) : (
+            <StatCard
+              label="Last played"
+              value={daysSince === null ? "—" : daysSince === 0 ? "Today" : `${daysSince}d ago`}
+              sub={lastDate ? shortDate(lastDate) : undefined}
+            />
+          )}
         </div>
 
         {/* Form over time */}
         <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5 sm:p-6">
-          <SectionTitle title="Form over time" sub={`by ${period}, ${RANGES[range].label.toLowerCase()}`} />
+          <SectionTitle title="Form over time" sub={`by ${period}`} />
           {buckets.length > 1 ? (
             <FormChart data={buckets} period={period} />
           ) : (
-            <p className="text-sm text-[var(--text-muted)]">Not enough sets in this range yet.</p>
+            <p className="text-sm text-[var(--text-muted)]">Not enough sets to chart for this selection.</p>
           )}
           <dl className="grid grid-cols-2 gap-4 mt-5 pt-5 border-t border-[var(--border)]">
             <div>
@@ -163,18 +221,18 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
               </dd>
             </div>
             <div>
-              <dt className="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-widest">Best month</dt>
+              <dt className="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-widest">Best {period}</dt>
               <dd className="mt-1">
-                {stats.bestMonth ? (
+                {best ? (
                   <>
-                    <span className="font-mono text-lg text-[var(--text)]">{pct(stats.bestMonth.winRate)}</span>
+                    <span className="font-mono text-lg text-[var(--text)]">{pct(best.winRate ?? 0)}</span>
                     <span className="text-xs text-[var(--text-muted)]">
                       {" "}
-                      {monthLabel(stats.bestMonth.month)} · {stats.bestMonth.sets} sets
+                      {period === "month" ? monthLabel(best.key) : `wk of ${shortDate(best.key, false)}`} · {best.sets} sets
                     </span>
                   </>
                 ) : (
-                  <span className="text-sm text-[var(--text-muted)]">Needs a 10-set month</span>
+                  <span className="text-sm text-[var(--text-muted)]">Needs a {period === "week" ? "5" : "10"}-set {period}</span>
                 )}
               </dd>
             </div>
@@ -185,7 +243,7 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
         <div>
           <SectionTitle title="Partners & rivals" sub="tap a name for the latest sets" />
           <PeopleBoard
-            key={range}
+            key={query}
             partners={toBoard(stats.partners)}
             rivals={toBoard(stats.opponents)}
             overallRate={stats.overall.winRate}
@@ -194,11 +252,11 @@ export default async function PadelJournalPage({ searchParams }: { searchParams:
         </div>
 
         {/* Sessions */}
-        <Sessions initial={sessions.days} initialHasMore={sessions.hasMore} />
+        <Sessions key={query} initial={sessions.days} initialHasMore={sessions.hasMore} query={query} />
 
         {/* Where & how */}
         <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5 sm:p-6">
-          <SectionTitle title="Where & how" sub={RANGES[range].label.toLowerCase()} />
+          <SectionTitle title="Where & how" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div className="flex flex-col gap-5">
               <div>

@@ -362,3 +362,26 @@ export function bucketize(rows: PadelRow[], period: "week" | "month", from: stri
   }
   return out;
 }
+
+// ── Filters (public page) ────────────────────────────────────────────────────
+
+/** Inclusive date range plus optional venue / person (a person matches as partner or opponent). */
+export type PadelFilter = { from?: string; to?: string; venue?: string; person?: number };
+
+export function inFilter(r: PadelRow, f: PadelFilter): boolean {
+  if (f.from && r.date < f.from) return false;
+  if (f.to && r.date > f.to) return false;
+  if (f.venue && r.venue !== f.venue) return false;
+  if (f.person != null && ![r.teammateLeft, r.teammateRight, r.opponentLeft, r.opponentRight].includes(f.person)) return false;
+  return true;
+}
+
+/** Query-string form of a filter, for links and the sessions API. */
+export function filterQuery(f: PadelFilter): URLSearchParams {
+  const q = new URLSearchParams();
+  if (f.from) q.set("from", f.from);
+  if (f.to) q.set("to", f.to);
+  if (f.venue) q.set("venue", f.venue);
+  if (f.person != null) q.set("person", String(f.person));
+  return q;
+}
