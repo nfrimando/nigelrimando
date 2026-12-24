@@ -14,7 +14,7 @@ import HabitsSection from "./HabitsSection";
 import HabitEntriesSection from "./HabitEntriesSection";
 import JournalQuestionsSection from "./JournalQuestionsSection";
 
-const DAILY_TABS = ["Workouts", "Padel", "Thoughts", "Interactions", "Transports", "Expenses", "Habit Entries"] as const;
+const DAILY_TABS = ["Workouts", "Padel", "Transports", "Thoughts", "Interactions", "Expenses", "Habit Entries"] as const;
 const SETUP_TABS = ["Exercises", "Persons", "Habits", "Journal Questions"] as const;
 const ALL_TABS = [...DAILY_TABS, ...SETUP_TABS] as const;
 

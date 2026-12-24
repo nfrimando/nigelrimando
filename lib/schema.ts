@@ -1,5 +1,6 @@
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { CHARGE_ITEMS } from "./transports";
 
 // Normalized muscle groups (app-level convention; not enforced in the DB).
 export const MUSCLE_GROUPS = [
@@ -212,20 +213,28 @@ export type NewThought = typeof thoughts.$inferInsert;
 export type Interaction = typeof interactions.$inferSelect;
 export type NewInteraction = typeof interactions.$inferInsert;
 
+// One row per trip leg. Charging lives in `charges`.
 export const transports = sqliteTable(
   "transports",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     date: text("date").notNull(), // 'YYYY-MM-DD'
-    startTime: text("start_time"),
-    endTime: text("end_time"),
-    eventType: text("event_type").notNull(), // 'trip' | 'charging'
-    mode: text("mode"), // 'ebike'
-    item: text("item"), // 'ebike' | 'helmet'
+    startTime: text("start_time"), // 'HH:MM'
+    endTime: text("end_time"), // 'HH:MM'
+    mode: text("mode"), // TRANSPORT_MODES (lib/transports.ts, app-level, no DB CHECK); required by the app (nullable in the DB)
+    provider: text("provider"), // ride-hail app / operator / transit line: 'Grab', 'Angkas', 'MRT-3'
+    // Car/motorcycle only: MY_PERSON_ID = I drove, other id = someone I know drove,
+    // NULL (+ provider) = hired driver. NULL for every other mode.
+    driverPersonId: integer("driver_person_id").references(() => persons.id),
     origin: text("origin"),
     destination: text("destination"),
+    cost: real("cost"), // PHP; optional, not linked to expenses
     notes: text("notes"),
     videoUrl: text("video_url"),
+    // DB enforces: CHECK (source IN ('telegram','webapp','import'))
+    source: text("source", { enum: ["telegram", "webapp", "import"] })
+      .notNull()
+      .default("webapp"),
     createdAt: integer("created_at")
       .notNull()
       .default(sql`(unixepoch())`),
@@ -235,12 +244,41 @@ export const transports = sqliteTable(
   },
   (t) => [
     index("idx_transports_date").on(t.date),
-    index("idx_transports_event_type_mode").on(t.eventType, t.mode),
+    index("idx_transports_mode_date").on(t.mode, t.date),
   ],
 );
 
 export type Transport = typeof transports.$inferSelect;
 export type NewTransport = typeof transports.$inferInsert;
+
+// One charging session of a battery-powered thing.
+export const charges = sqliteTable(
+  "charges",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    date: text("date").notNull(), // 'YYYY-MM-DD'
+    time: text("time"), // 'HH:MM'
+    // DB enforces: CHECK (item IN ('ebike','helmet'))
+    item: text("item", { enum: CHARGE_ITEMS }).notNull(),
+    // DB enforces: CHECK (bars_before BETWEEN 0 AND 5). Battery bars left when I plugged in.
+    barsBefore: integer("bars_before"),
+    notes: text("notes"),
+    // DB enforces: CHECK (source IN ('telegram','webapp','import'))
+    source: text("source", { enum: ["telegram", "webapp", "import"] })
+      .notNull()
+      .default("webapp"),
+    createdAt: integer("created_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => [index("idx_charges_date").on(t.date)],
+);
+
+export type Charge = typeof charges.$inferSelect;
+export type NewCharge = typeof charges.$inferInsert;
 
 export const expenses = sqliteTable(
   "expenses",

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { EbikePayload, EbikeTrip } from "@/app/api/journal/ebike/route";
+import { formatTime, tripDuration } from "@/lib/transports";
 
 const LIMIT_OPTIONS = [
   { label: "Last 10", value: "10" },
@@ -9,29 +10,6 @@ const LIMIT_OPTIONS = [
   { label: "Last 50", value: "50" },
   // { label: "All trips", value: "all" },
 ] as const;
-
-function tripDuration(
-  startTime: string | null,
-  endTime: string | null,
-): string | null {
-  if (!startTime || !endTime) return null;
-  const [sh, sm] = startTime.split(":").map(Number);
-  const [eh, em] = endTime.split(":").map(Number);
-  const mins = eh * 60 + em - (sh * 60 + sm);
-  if (mins <= 0) return null;
-  if (mins < 60) return `${mins}m`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
-
-function formatTime(t: string | null): string {
-  if (!t) return "";
-  const [h, m] = t.split(":").map(Number);
-  const ampm = h < 12 ? "AM" : "PM";
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
-}
 
 export default function EbikeTrips() {
   const [limit, setLimit] = useState<string>("10");

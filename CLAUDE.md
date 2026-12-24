@@ -234,6 +234,26 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   same params plus `before` and `video=1`) follows them. People show as nickname, else "First L.", and photos
   only for people with a nickname.
 
+## Transports (trips + charging)
+
+- **Tables:** `transports` = one row per trip leg, any mode (`date`, `start_time`/`end_time` 'HH:MM', `mode`,
+  `provider`, `driver_person_id`, `origin`, `destination`, `cost`, `notes`, `video_url`, `source`). `charges` = one row
+  per charging session (`date`, `time`, `item` = `ebike` | `helmet` with a DB CHECK, `bars_before` 0–5 with a DB CHECK,
+  `notes`). Charging used to live in `transports.event_type='charging'`; it was moved out on 2026-12-25 and
+  `event_type`/`item` were dropped from `transports`.
+- **Semantics:** `mode` is one of `TRANSPORT_MODES` in `lib/transports.ts` (app-level, no DB CHECK; walk, ebike,
+  bicycle, motorcycle, car, taxi, tricycle, jeepney, bus, train, boat, plane). `provider` = ride-hail app, operator or
+  transit line (Grab, Angkas, Move It, MRT-3). `driver_person_id` is only for car/motorcycle: `MY_PERSON_ID` (292) =
+  I drove, another person = someone I know drove, NULL + `provider` = hired. `cost` is PHP and not linked to `expenses`.
+  Places are free text: reuse the existing spelling (the admin suggests from full history).
+- **Code:** `lib/transports.ts` holds constants, `MODE_META`, duration helpers and the ebike stats (client-safe;
+  `schema.ts` imports from it, not the reverse). `lib/transport-input.ts` validates admin payloads (server only).
+- **Admin (mobile-first):** Admin → Transports (right after Padel) has Trips | Charging. "+ Trip" and "Return"
+  (reverses the latest trip) open a sheet with mode chips, who-drove/provider, place chips + swap, and "Now" times.
+- **Public page:** `/journal/ebike` covers `mode='ebike'` only, with `range=3m|1y|all` (default `1y`): stats, ride-day
+  heatmap, minutes per week, weekday/start-hour patterns, places, routes and charging cadence.
+- **Telegram bot:** still writes the old shape (`event_type`, `item`) and needs updating to the above.
+
 ## Journal (`/admin/journal`)
 
 Private nightly "interview" journal. Raw material for future LLM narration/analysis — no AI in the app.
@@ -277,7 +297,7 @@ app/
     sets/                    ← exercise journal (consistency, lifts, volume)
     padel/                   ← padel analytics
     habits/                  ← habit tracker
-    ebike/                   ← e-bike trips
+    ebike/                   ← e-bike rides (mode='ebike')
   api/
     admin/*                  ← CRUD routes (session-protected)
     journal/*                ← data queries
@@ -287,12 +307,14 @@ public/
   assets/                    ← images, icons
 lib/
   db.ts                      ← Turso + Drizzle client (queries only, no migrations)
-  schema.ts                  ← 15 tables (exercises, workouts, sets, padel_matches, padel_sets, habits, thoughts, journal, etc.)
+  schema.ts                  ← 16 tables (exercises, workouts, sets, padel_matches, padel_sets, transports, charges, habits, thoughts, journal, etc.)
                                mirrors the live DB by hand — see "Database Changes"
   session.ts                 ← iron-session config
   auth.ts                    ← requireAuth, todayPH, num (shared by admin APIs)
   workouts.ts                ← workout/set server helpers (renumbering, last-session lookup)
   padel-core.ts              ← padel types + pure stats (client-safe)
+  transports.ts              ← transport modes, durations, ebike stats (client-safe)
+  transport-input.ts         ← trip/charge payload validation (server)
   padel.ts                   ← padel DB loaders (re-exports padel-core)
   content-stream.ts          ← Medium + thoughts aggregator
   sources/

@@ -75,7 +75,7 @@ export async function GET(
       db
         .select({ n: count() })
         .from(transports)
-        .where(and(eq(transports.date, date), eq(transports.eventType, "trip"))),
+        .where(eq(transports.date, date)),
       db
         .select({ n: count(), total: sum(expenses.amount) })
         .from(expenses)

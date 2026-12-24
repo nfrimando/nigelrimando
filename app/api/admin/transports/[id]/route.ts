@@ -1,57 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
-import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { transports } from "@/lib/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { requireAuth } from "@/lib/auth";
+import { parseTrip } from "@/lib/transport-input";
 
-async function requireAuth() {
-  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.isLoggedIn) return null;
-  return session;
-}
+type Ctx = { params: Promise<{ id: string }> };
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function PATCH(req: NextRequest, { params }: Ctx) {
+  if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const parsed = parseTrip(await req.json());
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
   const { id } = await params;
-  const body = await req.json();
-  const { date, startTime, endTime, eventType, mode, item, origin, destination, notes, videoUrl } = body;
-
-  if (!date?.trim()) {
-    return NextResponse.json({ error: "Date is required" }, { status: 400 });
-  }
-  if (!eventType?.trim()) {
-    return NextResponse.json({ error: "Event type is required" }, { status: 400 });
-  }
-
   const [row] = await db
     .update(transports)
-    .set({
-      date: date.trim(),
-      startTime: startTime?.trim() || null,
-      endTime: endTime?.trim() || null,
-      eventType: eventType.trim(),
-      mode: mode?.trim() || null,
-      item: item?.trim() || null,
-      origin: origin?.trim() || null,
-      destination: destination?.trim() || null,
-      notes: notes?.trim() || null,
-      videoUrl: videoUrl?.trim() || null,
-    })
+    .set({ ...parsed.value, updatedAt: sql`(unixepoch())` })
     .where(eq(transports.id, Number(id)))
     .returning();
-
+  if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json(row);
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function DELETE(_req: NextRequest, { params }: Ctx) {
+  if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await params;
   await db.delete(transports).where(eq(transports.id, Number(id)));

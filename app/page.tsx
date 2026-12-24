@@ -3,7 +3,7 @@ import Nav from "@/components/Nav";
 import ProjectCard from "@/components/ProjectCard";
 import { db } from "@/lib/db";
 import { sets, padelSets, transports, habitEntries } from "@/lib/schema";
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { count, desc, eq, sql } from "drizzle-orm";
 
 export const revalidate = 3600;
 import { Dumbbell } from "lucide-react";
@@ -140,9 +140,7 @@ export default async function Home() {
           latestDate: sql<string | null>`MAX(${transports.date})`,
         })
         .from(transports)
-        .where(
-          and(eq(transports.eventType, "trip"), eq(transports.mode, "ebike")),
-        ),
+        .where(eq(transports.mode, "ebike")),
       db
         .select({ date: habitEntries.date, count: habitEntries.numericValue })
         .from(habitEntries)

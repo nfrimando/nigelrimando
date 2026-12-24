@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { transports } from "@/lib/schema";
-import { and, count, eq, desc } from "drizzle-orm";
+import { count, eq, desc } from "drizzle-orm";
 
 export type EbikeTrip = {
   id: number;
@@ -34,17 +34,17 @@ const TRIP_FIELDS = {
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const limitParam = url.searchParams.get("limit");
-  const limit = limitParam === "all" ? null : Math.min(Number(limitParam) || 10, 500);
+  const limit = Math.min(Number(url.searchParams.get("limit")) || 10, 500);
 
-  const condition = and(eq(transports.eventType, "trip"), eq(transports.mode, "ebike"));
-  const ordering = [desc(transports.date), desc(transports.id)] as const;
-
+  const condition = eq(transports.mode, "ebike");
   const [[{ totalCount }], trips] = await Promise.all([
     db.select({ totalCount: count() }).from(transports).where(condition),
-    limit !== null
-      ? db.select(TRIP_FIELDS).from(transports).where(condition).orderBy(...ordering).limit(limit)
-      : db.select(TRIP_FIELDS).from(transports).where(condition).orderBy(...ordering),
+    db
+      .select(TRIP_FIELDS)
+      .from(transports)
+      .where(condition)
+      .orderBy(desc(transports.date), desc(transports.startTime), desc(transports.id))
+      .limit(limit),
   ]);
 
   return NextResponse.json({ trips, totalCount } satisfies EbikePayload);
