@@ -10,7 +10,6 @@ import { Dumbbell } from "lucide-react";
 import { getContentStream } from "@/lib/content-stream";
 import type { ContentItem } from "@/lib/content-stream";
 import StreamScroller from "@/components/StreamScroller";
-import VisitorMessageForm from "@/components/VisitorMessageForm";
 
 // ── Components ────────────────────────────────────────────────────────────────
 
@@ -199,17 +198,14 @@ export default async function Home() {
                 >
                   Explore my data journal
                 </a>
-                <a
-                  href="#contact"
-                  className="px-5 py-2.5 rounded-[14px] border border-border hover:bg-surface-alt text-text font-semibold text-sm transition-colors duration-[180ms]"
-                >
-                  Get in touch
-                </a>
               </div>
-              <div className="flex items-center gap-5">
-                <span className="text-sm font-mono text-text">
+              <div className="flex flex-wrap items-center gap-5">
+                <a
+                  href="mailto:nfrimando@gmail.com"
+                  className="text-sm font-mono text-text hover:text-accent transition-colors duration-[180ms]"
+                >
                   nfrimando@gmail.com
-                </span>
+                </a>
                 <span className="text-border">·</span>
                 <a
                   href="https://www.linkedin.com/in/nigel-rimando/"
@@ -561,64 +557,28 @@ export default async function Home() {
         <Divider />
 
         {/* ── Personal Note ─────────────────────────────────────────────── */}
-        <section className="py-24">
+        <section className="py-24 pb-32">
           <SectionLabel>A bit about me</SectionLabel>
-          <div className="flex flex-col lg:flex-row lg:gap-16">
-            <div className="flex-1 min-w-0">
-              <h2 className="text-3xl font-bold font-heading text-text mb-6">
-                Your math and stats guy turned coder and data nerd.
-              </h2>
-              <p className="text-muted leading-relaxed mb-5">
-                I&apos;m a systems thinker who spent years working end-to-end with
-                data and how it flows from raw information to actionable insights.
-                I care about building things that are genuinely useful — not just
-                technically impressive.
-              </p>
-              <p className="text-muted leading-relaxed mb-5">
-                Outside of work, I&apos;m deep into fitness, I drink at least two
-                milk teas everyday, and i&apos;m super active in our local padel
-                community. I track a lot of personal data out of curiosity, and
-                live with our rescued cats. Estoy tambien aprendiendo Español poco
-                a poco.
-              </p>
-              <p className="text-sm text-muted font-mono">
-                Based in the Philippines · Currently working full-time for Tala
-                Financing Inc.
-              </p>
-            </div>
-            <div className="lg:w-[380px] shrink-0 mt-10 lg:mt-0">
-              <VisitorMessageForm />
-            </div>
-          </div>
-        </section>
-
-        <Divider />
-
-        {/* ── CTA ───────────────────────────────────────────────────────── */}
-        <section id="contact" className="py-24 pb-32">
           <div className="max-w-[760px]">
-            <SectionLabel>Get in touch</SectionLabel>
-            <h2 className="text-3xl font-bold font-heading text-text mb-4">
-              Let&apos;s work together
+            <h2 className="text-3xl font-bold font-heading text-text mb-6">
+              Your math and stats guy turned coder and data nerd.
             </h2>
-            <p className="text-muted leading-relaxed mb-10 max-w-lg">
-              Whether you have a project in mind, need a data guy sounding
-              board, or just want to say hello — my inbox is always open.
+            <p className="text-muted leading-relaxed mb-5">
+              I&apos;m a systems thinker who spent years working end-to-end with
+              data and how it flows from raw information to actionable insights.
+              I care about building things that are genuinely useful — not just
+              technically impressive.
             </p>
-            <div className="flex items-center gap-5">
-              <span className="text-sm font-mono text-text">
-                nfrimando@gmail.com
-              </span>
-              <span className="text-border">·</span>
-              <a
-                href="https://linkedin.com/in/nigel-rimando"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-muted hover:text-text transition-colors duration-[180ms] font-medium"
-              >
-                LinkedIn
-              </a>
-            </div>
+            <p className="text-muted leading-relaxed mb-5">
+              Outside of work, I&apos;m deep into fitness, I drink at least two
+              milk teas everyday, and i&apos;m super active in our local padel
+              community. I track a lot of personal data out of curiosity, and
+              live with our rescued cats. Estoy tambien aprendiendo Español poco
+              a poco.
+            </p>
+            <p className="text-sm text-muted font-mono">
+              Based in the Philippines · Currently working full-time at Lhoopa
+            </p>
           </div>
         </section>
       </main>
@@ -626,9 +586,25 @@ export default async function Home() {
       {/* ── Footer ───────────────────────────────────────────────────────── */}
       <footer className="border-t border-border py-8">
         <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
-          <p className="text-muted text-xs font-mono">
-            © {new Date().getFullYear()} Nigel Rimando
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <p className="text-muted font-mono">
+              © {new Date().getFullYear()} Nigel Rimando
+            </p>
+            <a
+              href="mailto:nfrimando@gmail.com"
+              className="text-muted hover:text-text font-mono transition-colors duration-[180ms]"
+            >
+              nfrimando@gmail.com
+            </a>
+            <a
+              href="https://www.linkedin.com/in/nigel-rimando/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted hover:text-text transition-colors duration-[180ms]"
+            >
+              LinkedIn
+            </a>
+          </div>
           <p className="text-muted text-xs">
             Meow -- congrats, you found this one.
           </p>

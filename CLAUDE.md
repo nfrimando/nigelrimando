@@ -65,7 +65,7 @@ When computing differences between two `YYYY-MM-DD` strings, parse them as local
 
 ## Email Notifications
 
-Always `await` email notification calls and chain `.catch()` for error logging — never fire-and-forget. Fire-and-forget silently drops errors and can cause missed sends.
+No email sender exists right now (the visitor-message form and Resend were removed). If one is added: always `await` email notification calls and chain `.catch()` for error logging — never fire-and-forget. Fire-and-forget silently drops errors and can cause missed sends.
 
 ```ts
 await notifyXxx(...).catch((err) => console.error("[email] ...", err));
@@ -160,7 +160,6 @@ Cat allowed as subtle recurring brand element.
 3. Live projects
 4. Stream ("Thinking out loud" — horizontal scroll feed)
 5. Personal note
-6. CTA
 
 ## Stream Section ("Thinking out loud")
 
@@ -245,7 +244,6 @@ app/
   api/
     admin/*                  ← CRUD routes (session-protected)
     journal/*                ← data queries
-    visitor-messages/        ← public contact
 components/
   ui/                        ← reusable primitives (buttons, cards, etc.)
 public/

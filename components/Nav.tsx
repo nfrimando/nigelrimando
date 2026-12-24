@@ -7,7 +7,6 @@ const navLinks = [
   { label: "Data Journal", href: "/#data" },
   { label: "Live Projects", href: "/#projects" },
   { label: "Thoughts", href: "/#stream" },
-  { label: "Contact", href: "/#contact" },
   { label: "Reports", href: "/reports" },
 ];
 
