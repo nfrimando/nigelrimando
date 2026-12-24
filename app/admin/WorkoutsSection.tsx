@@ -12,7 +12,7 @@ import {
   primaryBtn,
   secondaryBtn,
   todayPH,
-} from "./workouts/ui";
+} from "@/app/admin/ui";
 
 type WorkoutSummary = {
   id: number;

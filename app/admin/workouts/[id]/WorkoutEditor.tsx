@@ -7,6 +7,7 @@ import type { LastSet, WorkoutDetail, WorkoutSetRow } from "@/lib/workouts";
 import {
   ExercisePicker,
   type ExerciseOption,
+  SaveStatus,
   Sheet,
   Spinner,
   fetchExerciseOptions,
@@ -17,7 +18,7 @@ import {
   primaryBtn,
   secondaryBtn,
   setLabel,
-} from "../ui";
+} from "@/app/admin/ui";
 
 type Group = { exerciseId: number; name: string; type: string; sets: WorkoutSetRow[] };
 type SetPatch = Partial<Pick<WorkoutSetRow, "planned" | "actual" | "value" | "measure" | "notes">>;
@@ -300,17 +301,6 @@ export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
 }
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
-
-function SaveStatus({ pending, failed }: { pending: number; failed: boolean }) {
-  if (pending > 0)
-    return (
-      <span className="text-xs text-[var(--text-muted)] inline-flex items-center gap-2">
-        <Spinner /> Saving…
-      </span>
-    );
-  if (failed) return <span className="text-xs text-red-500">Couldn’t save. Check connection.</span>;
-  return <span className="text-xs text-[var(--success)]">Saved</span>;
-}
 
 function WorkoutHeader({
   workout,

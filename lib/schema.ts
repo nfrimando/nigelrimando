@@ -89,13 +89,36 @@ export const persons = sqliteTable("persons", {
   imageUrl: text("image_url"),
 });
 
+// A match is one fixed team-up (a partner change = a new match). It only hands out
+// collision-proof ids and holds the type; date, venue, format, court and lineup live
+// on each set because they can change mid-match.
+export const padelMatches = sqliteTable("padel_matches", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  // DB enforces: CHECK (type IN ('friendly','competitive'))
+  type: text("type", { enum: ["friendly", "competitive"] })
+    .notNull()
+    .default("friendly"),
+  notes: text("notes"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export const PADEL_MATCH_TYPES = ["friendly", "competitive"] as const;
+export type PadelMatchType = (typeof PADEL_MATCH_TYPES)[number];
+
 export const padelSets = sqliteTable(
   "padel_sets",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     date: text("date").notNull(), // 'YYYY-MM-DD'
-    matchId: integer("match_id").notNull(),
-    setNumber: integer("set_number").notNull(),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => padelMatches.id),
+    setNumber: integer("set_number").notNull(), // 1..n within the match
     teammateLeft: integer("teammate_left")
       .notNull()
       .references(() => persons.id),
@@ -112,7 +135,7 @@ export const padelSets = sqliteTable(
     gamesLost: integer("games_lost").notNull(),
     format: text("format"),
     venue: text("venue"),
-    courtNumber: text("court_number"),
+    courtNumber: text("court_number"), // always text: '2', 'blue', 'terracotta'
     videoUrl: text("video_url"),
     notes: text("notes"),
     createdAt: integer("created_at")
@@ -124,7 +147,7 @@ export const padelSets = sqliteTable(
   },
   (t) => [
     index("idx_padel_sets_date").on(t.date),
-    index("idx_padel_sets_match_id_set").on(t.matchId, t.setNumber),
+    uniqueIndex("idx_padel_sets_match_set").on(t.matchId, t.setNumber),
     index("idx_padel_sets_teammate_left").on(t.teammateLeft),
     index("idx_padel_sets_teammate_right").on(t.teammateRight),
     index("idx_padel_sets_opponent_left").on(t.opponentLeft),
@@ -136,6 +159,7 @@ export type Person = typeof persons.$inferSelect;
 export type NewPerson = typeof persons.$inferInsert;
 export type PadelSet = typeof padelSets.$inferSelect;
 export type NewPadelSet = typeof padelSets.$inferInsert;
+export type PadelMatch = typeof padelMatches.$inferSelect;
 
 export const thoughts = sqliteTable(
   "thoughts",

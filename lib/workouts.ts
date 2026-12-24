@@ -1,25 +1,8 @@
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
 import { and, asc, eq, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
-import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { exercises, sets, workouts } from "@/lib/schema";
 
-export async function requireAuth() {
-  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  return session.isLoggedIn ? session : null;
-}
-
-export function todayPH(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
-}
-
-/** Parse a numeric form value: "" / null / undefined → null. */
-export function num(v: unknown): number | null {
-  if (v === "" || v === null || v === undefined) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
+export { requireAuth, todayPH, num } from "@/lib/auth";
 
 /**
  * Re-derive exercise_order (1..n, keeping the current relative order) and

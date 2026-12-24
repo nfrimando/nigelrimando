@@ -54,6 +54,17 @@ export function Spinner({ light }: { light?: boolean }) {
   );
 }
 
+export function SaveStatus({ pending, failed }: { pending: number; failed: boolean }) {
+  if (pending > 0)
+    return (
+      <span className="text-xs text-[var(--text-muted)] inline-flex items-center gap-2">
+        <Spinner /> Saving…
+      </span>
+    );
+  if (failed) return <span className="text-xs text-red-500">Couldn’t save. Check connection.</span>;
+  return <span className="text-xs text-[var(--success)]">Saved</span>;
+}
+
 /** Bottom sheet on mobile, centered dialog from sm up. */
 export function Sheet({
   title,

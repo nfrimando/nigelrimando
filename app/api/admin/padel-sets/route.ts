@@ -1,123 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
-import { sessionOptions, SessionData } from "@/lib/session";
+import { desc, eq, sql } from "drizzle-orm";
+import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { padelSets, persons } from "@/lib/schema";
-import { desc, asc, eq, getTableColumns, like, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { padelSets } from "@/lib/schema";
+import { parseSetFields } from "@/lib/padel";
 
-async function requireAuth() {
-  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.isLoggedIn) return null;
-  return session;
-}
-
-export async function GET(req: NextRequest) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const { searchParams } = new URL(req.url);
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "25")));
-  const q = searchParams.get("q")?.trim() ?? "";
-  const offset = (page - 1) * limit;
-
-  const tl = alias(persons, "tl");
-  const tr = alias(persons, "tr");
-  const ol = alias(persons, "ol");
-  const or2 = alias(persons, "or2");
-
-  const rows = await db
-    .select({ ...getTableColumns(padelSets), total: sql<number>`COUNT(*) OVER()` })
-    .from(padelSets)
-    .leftJoin(tl, eq(padelSets.teammateLeft, tl.id))
-    .leftJoin(tr, eq(padelSets.teammateRight, tr.id))
-    .leftJoin(ol, eq(padelSets.opponentLeft, ol.id))
-    .leftJoin(or2, eq(padelSets.opponentRight, or2.id))
-    .where(
-      q
-        ? or(
-            like(padelSets.venue, `%${q}%`),
-            like(padelSets.format, `%${q}%`),
-            like(tl.name, `%${q}%`),
-            like(tl.nickname, `%${q}%`),
-            like(tr.name, `%${q}%`),
-            like(tr.nickname, `%${q}%`),
-            like(ol.name, `%${q}%`),
-            like(ol.nickname, `%${q}%`),
-            like(or2.name, `%${q}%`),
-            like(or2.nickname, `%${q}%`),
-          )
-        : undefined,
-    )
-    .orderBy(desc(padelSets.matchId), asc(padelSets.setNumber))
-    .limit(limit)
-    .offset(offset);
-
-  const total = rows[0]?.total ?? 0;
-  const data = rows.map(({ total: _, ...rest }) => rest);
-
-  return NextResponse.json({ data, total, page, totalPages: Math.ceil(total / limit) });
-}
-
+/**
+ * Add a set to an existing match. Date and lineup are copied from the match's
+ * last set (lineup changes are match-level); set_number is the next free one.
+ * Body: { matchId, gamesWon, gamesLost, format?, venue?, courtNumber?, videoUrl?, notes? }
+ */
 export async function POST(req: NextRequest) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
+  if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const body = await req.json();
-  const {
-    date,
-    matchId,
-    setNumber,
-    teammateLeft,
-    teammateRight,
-    opponentLeft,
-    opponentRight,
-    gamesWon,
-    gamesLost,
-    format,
-    venue,
-    courtNumber,
-    videoUrl,
-    notes,
-  } = body;
-
-  if (
-    !date ||
-    matchId == null ||
-    setNumber == null ||
-    !teammateLeft ||
-    !teammateRight ||
-    !opponentLeft ||
-    !opponentRight ||
-    gamesWon == null ||
-    gamesLost == null
-  ) {
-    return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+  const matchId = Number(body.matchId);
+  const fields = parseSetFields(body);
+  if (!Number.isInteger(matchId)) return NextResponse.json({ error: "matchId required" }, { status: 400 });
+  if ("error" in fields) return NextResponse.json(fields, { status: 400 });
+  if (fields.gamesWon == null || fields.gamesLost == null) {
+    return NextResponse.json({ error: "Score required" }, { status: 400 });
   }
+
+  const [last] = await db
+    .select()
+    .from(padelSets)
+    .where(eq(padelSets.matchId, matchId))
+    .orderBy(desc(padelSets.setNumber))
+    .limit(1);
+  if (!last) return NextResponse.json({ error: "Match not found" }, { status: 404 });
 
   const [row] = await db
     .insert(padelSets)
     .values({
-      date,
-      matchId: Number(matchId),
-      setNumber: Number(setNumber),
-      teammateLeft: Number(teammateLeft),
-      teammateRight: Number(teammateRight),
-      opponentLeft: Number(opponentLeft),
-      opponentRight: Number(opponentRight),
-      gamesWon: Number(gamesWon),
-      gamesLost: Number(gamesLost),
-      format: format || null,
-      venue: venue || null,
-      courtNumber: courtNumber || null,
-      videoUrl: videoUrl?.trim() || null,
-      notes: notes || null,
+      date: last.date,
+      matchId,
+      setNumber: sql`(SELECT COALESCE(MAX(set_number), 0) + 1 FROM padel_sets WHERE match_id = ${matchId})`,
+      teammateLeft: last.teammateLeft,
+      teammateRight: last.teammateRight,
+      opponentLeft: last.opponentLeft,
+      opponentRight: last.opponentRight,
+      gamesWon: fields.gamesWon,
+      gamesLost: fields.gamesLost,
+      format: fields.format !== undefined ? fields.format : last.format,
+      venue: fields.venue !== undefined ? fields.venue : last.venue,
+      courtNumber: fields.courtNumber !== undefined ? fields.courtNumber : last.courtNumber,
+      videoUrl: fields.videoUrl ?? null,
+      notes: fields.notes ?? null,
     })
     .returning();
-
   return NextResponse.json(row, { status: 201 });
 }

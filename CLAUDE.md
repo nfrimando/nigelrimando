@@ -214,6 +214,24 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 - **Public page:** `/journal/sets` shows consistency (gym + padel), key lifts, volume and workouts. No
   planned-vs-actual/adherence metrics there by design.
 
+## Padel
+
+- **Tables:** `padel_matches` (`id`, `type` = `friendly` | `competitive` with a DB CHECK, `notes`) → `padel_sets`
+  (one row per set: `date`, `match_id`, `set_number`, the four players, `games_won`/`games_lost`, `format`,
+  `venue`, `court_number`, `video_url`, `notes`). A match is one fixed team-up: a partner change is a new
+  match. Date, venue, format, court and even sides live on each set because they can change mid-match.
+- **Rules:** `(match_id, set_number)` is unique and contiguous (1..n). Call `renumberMatch()` after deleting a set.
+  New match ids come only from inserting into `padel_matches`, never `max + 1`. `court_number` is always text.
+  The owner is `MY_PERSON_ID` (292) and is always on the teammate side.
+- **Code:** `lib/padel-core.ts` holds pure types and stats, safe in client components. `lib/padel.ts` re-exports
+  it and adds the DB loaders. Import values only from `padel-core` in `"use client"` files.
+- **Admin flow (mobile-first):** Admin → Padel lists days. `/admin/padel/[date]` is the "log a day" editor: day
+  defaults, match cards with a lineup court (tap a slot to replace someone across the match, ⇄ to swap sides),
+  score chips that create the set on tap (no 0–0 rows), and "+ Match" with partner-rotation shortcuts.
+- **Public page:** `/journal/padel?range=3m|1y|all` (default `1y`): form over time, partners & rivals, sessions
+  & videos (`GET /api/journal/padel/days?before&video=1`). People show as nickname, else "First L.", and photos
+  only for people with a nickname.
+
 ## Journal (`/admin/journal`)
 
 Private nightly "interview" journal. Raw material for future LLM narration/analysis — no AI in the app.
@@ -252,6 +270,7 @@ app/
   login/                     ← session login
   admin/                     ← protected dashboard
     workouts/[id]/           ← mobile workout editor
+    padel/[date]/            ← mobile "log a day" padel editor
   journal/
     sets/                    ← exercise journal (consistency, lifts, volume)
     padel/                   ← padel analytics
@@ -266,10 +285,13 @@ public/
   assets/                    ← images, icons
 lib/
   db.ts                      ← Turso + Drizzle client (queries only, no migrations)
-  schema.ts                  ← 14 tables (exercises, workouts, sets, padel, habits, thoughts, journal, etc.)
+  schema.ts                  ← 15 tables (exercises, workouts, sets, padel_matches, padel_sets, habits, thoughts, journal, etc.)
                                mirrors the live DB by hand — see "Database Changes"
   session.ts                 ← iron-session config
-  workouts.ts                ← workout/set server helpers (auth, renumbering, last-session lookup)
+  auth.ts                    ← requireAuth, todayPH, num (shared by admin APIs)
+  workouts.ts                ← workout/set server helpers (renumbering, last-session lookup)
+  padel-core.ts              ← padel types + pure stats (client-safe)
+  padel.ts                   ← padel DB loaders (re-exports padel-core)
   content-stream.ts          ← Medium + thoughts aggregator
   sources/
     medium.ts                ← RSS parser (live)

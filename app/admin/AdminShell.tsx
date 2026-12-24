@@ -4,7 +4,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import ExercisesSection from "./ExercisesSection";
 import WorkoutsSection from "./WorkoutsSection";
-import PadelSetsSection from "./PadelSetsSection";
+import PadelSection from "./PadelSection";
 import PersonsSection from "./PersonsSection";
 import ThoughtsSection from "./ThoughtsSection";
 import InteractionsSection from "./InteractionsSection";
@@ -14,7 +14,7 @@ import HabitsSection from "./HabitsSection";
 import HabitEntriesSection from "./HabitEntriesSection";
 import JournalQuestionsSection from "./JournalQuestionsSection";
 
-const DAILY_TABS = ["Workouts", "Padel Sets", "Thoughts", "Interactions", "Transports", "Expenses", "Habit Entries"] as const;
+const DAILY_TABS = ["Workouts", "Padel", "Thoughts", "Interactions", "Transports", "Expenses", "Habit Entries"] as const;
 const SETUP_TABS = ["Exercises", "Persons", "Habits", "Journal Questions"] as const;
 const ALL_TABS = [...DAILY_TABS, ...SETUP_TABS] as const;
 
@@ -28,8 +28,8 @@ export default function AdminShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  // "Sets" was the old name of the Workouts tab; keep old links working.
-  const activeTab: Tab = isValidTab(tabParam) ? tabParam : "Workouts";
+  // Old tab names ("Sets", "Padel Sets") keep working.
+  const activeTab: Tab = isValidTab(tabParam) ? tabParam : tabParam === "Padel Sets" ? "Padel" : "Workouts";
 
   function setTab(tab: Tab) {
     router.replace(`/admin?tab=${encodeURIComponent(tab)}`, { scroll: false });
@@ -48,12 +48,12 @@ export default function AdminShell() {
             <h1 className="font-heading font-bold text-lg text-[var(--text)]">
               Admin
             </h1>
-            <a
+            <Link
               href="/"
               className="text-xs px-3 py-1 rounded-[14px] whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
             >
               ← <span className="hidden sm:inline">Back to </span>Home
-            </a>
+            </Link>
             <Link
               href="/admin/analysis"
               className="text-xs px-3 py-1 rounded-[14px] whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
@@ -113,7 +113,7 @@ export default function AdminShell() {
 
         {activeTab === "Exercises" && <ExercisesSection />}
         {activeTab === "Workouts" && <WorkoutsSection />}
-        {activeTab === "Padel Sets" && <PadelSetsSection />}
+        {activeTab === "Padel" && <PadelSection />}
         {activeTab === "Persons" && <PersonsSection />}
         {activeTab === "Thoughts" && <ThoughtsSection />}
         {activeTab === "Interactions" && <InteractionsSection />}
