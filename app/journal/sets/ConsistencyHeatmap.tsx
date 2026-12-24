@@ -133,7 +133,7 @@ export default function ConsistencyHeatmap({ days, weeks }: { days: HeatDay[]; w
 function describe(d: HeatDay): string {
   const label = parse(d.date).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const parts = [];
-  if (d.sets > 0) parts.push(`Gym · ${d.sets} sets${d.volume > 0 ? ` · ${(d.volume / 1000).toFixed(1)} t` : ""}`);
+  if (d.sets > 0) parts.push(`Gym · ${d.sets} sets${d.volume > 0 ? ` · ${Math.round(d.volume).toLocaleString("en-US")} kg` : ""}`);
   if (d.padel) parts.push("Padel");
   return `${label} — ${parts.length ? parts.join(" + ") : "Rest"}`;
 }

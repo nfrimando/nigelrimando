@@ -2,7 +2,7 @@
 
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-export type WeekVolume = { weekStart: string; tonnes: number; sets: number; sessions: number };
+export type WeekVolume = { weekStart: string; kg: number; sets: number; sessions: number };
 
 function parse(date: string) {
   const [y, m, d] = date.split("-").map(Number);
@@ -18,7 +18,7 @@ function VolumeTooltip({ active, payload }: { active?: boolean; payload?: { payl
   return (
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] px-3 py-2 shadow-sm">
       <p className="text-[11px] text-[var(--text-muted)] font-mono">Week of {label}</p>
-      <p className="text-sm font-bold text-[var(--text)] font-mono mt-0.5">{w.tonnes.toFixed(1)} t</p>
+      <p className="text-sm font-bold text-[var(--text)] font-mono mt-0.5">{w.kg.toLocaleString("en-US")} kg</p>
       <p className="text-[11px] text-[var(--text-muted)] font-mono">
         {w.sets} sets · {w.sessions} active day{w.sessions === 1 ? "" : "s"}
       </p>
@@ -50,9 +50,9 @@ export default function WeeklyVolumeChart({ data }: { data: WeekVolume[] }) {
           axisLine={false}
           tickLine={false}
         />
-        <YAxis tick={tickStyle} axisLine={false} tickLine={false} width={36} tickFormatter={(v) => `${v}t`} />
+        <YAxis tick={tickStyle} axisLine={false} tickLine={false} width={48} tickFormatter={(v) => Number(v).toLocaleString("en-US")} />
         <Tooltip content={<VolumeTooltip />} cursor={{ fill: "#EFE8DF", opacity: 0.6 }} />
-        <Bar dataKey="tonnes" fill="#4E6877" radius={[4, 4, 0, 0]} maxBarSize={18} />
+        <Bar dataKey="kg" fill="#4E6877" radius={[4, 4, 0, 0]} maxBarSize={18} />
       </BarChart>
     </ResponsiveContainer>
   );

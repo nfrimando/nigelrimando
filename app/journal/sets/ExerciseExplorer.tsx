@@ -199,8 +199,8 @@ export default function ExerciseExplorer({ exercises }: { exercises: Exercise[] 
               tick={tickStyle}
               axisLine={false}
               tickLine={false}
-              width={40}
-              tickFormatter={(v) => (loaded && v >= 1000 ? `${fmt(v / 1000)}t` : `${v}`)}
+              width={48}
+              tickFormatter={(v) => Number(v).toLocaleString("en-US")}
             />
             <Tooltip content={<PointTooltip loaded={loaded} metric="volume" />} cursor={{ fill: "#EFE8DF", opacity: 0.6 }} />
             <Bar dataKey="volume" fill={ACCENT} radius={[4, 4, 0, 0]} maxBarSize={16} />
@@ -247,7 +247,7 @@ function PointTooltip({
             ? `${fmt(p.top)} kg × ${fmt(p.reps)}`
             : `${fmt(p.top)} reps`
           : loaded
-            ? `${fmt(p.volume / 1000)} t`
+            ? `${Math.round(p.volume).toLocaleString("en-US")} kg`
             : `${fmt(p.volume)} reps`}
       </p>
       <p className="text-[11px] text-[var(--text-muted)] font-mono">{p.sets} sets</p>

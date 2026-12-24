@@ -66,11 +66,12 @@ export default function WorkoutViewer({ workouts }: { workouts: WorkoutOption[] 
         .join(" · ")
     : "";
   const totalSets = groups.reduce((a, g) => a + g.sets.length, 0);
-  const tonnes =
+  const kg = Math.round(
     groups.reduce(
       (a, g) => a + g.sets.reduce((b, s) => b + (s.value && s.actual ? s.value * s.actual * (s.measure === "lbs" ? 0.4536 : 1) : 0), 0),
       0,
-    ) / 1000;
+    ),
+  );
 
   return (
     <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5 sm:p-6">
@@ -111,7 +112,7 @@ export default function WorkoutViewer({ workouts }: { workouts: WorkoutOption[] 
           {meta && <span>{meta}</span>}
           <span>{groups.length} exercises</span>
           <span>{totalSets} sets</span>
-          {tonnes > 0 && <span>{tonnes.toFixed(1)} t</span>}
+          {kg > 0 && <span>{kg.toLocaleString("en-US")} kg</span>}
         </div>
       )}
 

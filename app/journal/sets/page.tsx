@@ -126,7 +126,7 @@ export default async function JournalSetsPage() {
   const weeks: WeekVolume[] = [];
   for (let w = 0; w < HEATMAP_WEEKS; w++) {
     const monday = mondayMinus(HEATMAP_WEEKS - 1 - w);
-    const week: WeekVolume = { weekStart: ymd(monday), tonnes: 0, sets: 0, sessions: 0 };
+    const week: WeekVolume = { weekStart: ymd(monday), kg: 0, sets: 0, sessions: 0 };
     for (let d = 0; d < 7; d++) {
       const date = ymd(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + d));
       const gym = gymByDate.get(date);
@@ -141,13 +141,13 @@ export default async function JournalSetsPage() {
       });
       if (!future) {
         if (gym) {
-          week.tonnes += Number(gym.volume) / 1000;
+          week.kg += Number(gym.volume);
           week.sets += Number(gym.setCount);
         }
         if (gym || padel) week.sessions += 1;
       }
     }
-    week.tonnes = Math.round(week.tonnes * 10) / 10;
+    week.kg = Math.round(week.kg);
     weeks.push(week);
   }
 
@@ -156,7 +156,6 @@ export default async function JournalSetsPage() {
     .map((r) => ({
       group: r.group,
       perWeek: Number(r.setCount) / MUSCLE_WEEKS,
-      tonnes: Number(r.volume) / 1000,
     }))
     .filter((r) => r.perWeek > 0)
     .sort((a, b) => b.perWeek - a.perWeek);
@@ -218,7 +217,7 @@ export default async function JournalSetsPage() {
           <StatCard label="Per week" value={perWeek.toFixed(1)} sub={`days active, last ${MUSCLE_WEEKS} wks`} />
           <StatCard
             label={`Volume · ${year}`}
-            value={`${fmt(volumeThisYear / 1000)} t`}
+            value={`${Math.round(volumeThisYear).toLocaleString("en-US")} kg`}
             sub={`${setsThisYear.toLocaleString()} sets`}
           />
           <StatCard
@@ -266,7 +265,7 @@ export default async function JournalSetsPage() {
 
         {/* Volume */}
         <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5 sm:p-6">
-          <SectionTitle title="Weekly volume" sub={`Load × reps, last ${HEATMAP_WEEKS} weeks`} />
+          <SectionTitle title="Weekly volume" sub={`kg lifted (load × reps), last ${HEATMAP_WEEKS} weeks`} />
           <WeeklyVolumeChart data={weeks} />
 
           <div className="mt-6 pt-5 border-t border-[var(--border)]">
@@ -284,10 +283,7 @@ export default async function JournalSetsPage() {
                       style={{ width: `${(m.perWeek / maxMuscle) * 100}%` }}
                     />
                   </span>
-                  <span className="font-mono text-xs text-[var(--text)] w-24 text-right">
-                    {m.perWeek.toFixed(1)}
-                    <span className="text-[var(--text-muted)]">{m.tonnes >= 0.1 ? ` · ${fmt(m.tonnes)} t` : ""}</span>
-                  </span>
+                  <span className="font-mono text-xs text-[var(--text)] w-10 text-right">{m.perWeek.toFixed(1)}</span>
                 </li>
               ))}
             </ul>
