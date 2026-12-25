@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { LastSet, WorkoutDetail, WorkoutSetRow } from "@/lib/workouts";
 import {
+  EditorHeader,
   ExercisePicker,
   type ExerciseOption,
   SaveStatus,
@@ -18,6 +18,7 @@ import {
   primaryBtn,
   secondaryBtn,
   setLabel,
+  useFeedback,
 } from "@/app/admin/ui";
 
 type Group = { exerciseId: number; name: string; type: string; sets: WorkoutSetRow[] };
@@ -25,6 +26,7 @@ type SetPatch = Partial<Pick<WorkoutSetRow, "planned" | "actual" | "value" | "me
 
 export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
   const router = useRouter();
+  const { confirm } = useFeedback();
   const [detail, setDetail] = useState(initial);
   const [pending, setPending] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -155,7 +157,8 @@ export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
   }
 
   async function removeExercise(group: Group) {
-    if (!confirm(`Remove ${group.name} (${group.sets.length} sets) from this workout?`)) return;
+    if (!(await confirm({ title: `Remove ${group.name}?`, body: `Its ${group.sets.length} sets are removed from this workout.`, confirmLabel: "Remove", destructive: true })))
+      return;
     const d = await call<WorkoutDetail>(`/api/admin/workouts/${workout.id}/exercises?exerciseId=${group.exerciseId}`, {
       method: "DELETE",
     });
@@ -204,22 +207,27 @@ export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
   }
 
   async function deleteWorkout() {
-    if (!confirm(`Delete this workout and its ${detail.sets.length} sets? This cannot be undone.`)) return;
+    if (
+      !(await confirm({
+        title: "Delete this workout?",
+        body: `Its ${detail.sets.length} sets go too. This can’t be undone.`,
+        confirmLabel: "Delete workout",
+        destructive: true,
+      }))
+    )
+      return;
     const ok = await call(`/api/admin/workouts/${workout.id}`, { method: "DELETE" });
     if (ok) router.push("/admin?tab=Workouts");
   }
 
   return (
     <div className="min-h-screen bg-[var(--bg)] pb-28">
-      {/* Top bar */}
-      <header className="sticky top-0 z-30 bg-[var(--surface)]/95 backdrop-blur border-b border-[var(--border)]">
-        <div className="max-w-[760px] mx-auto px-4 h-14 flex items-center justify-between gap-3">
-          <Link href="/admin?tab=Workouts" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] -ml-1 px-1 py-2">
-            ← Workouts
-          </Link>
-          <SaveStatus pending={pending} failed={failed} />
-        </div>
-      </header>
+      <EditorHeader
+        back="/admin?tab=Workouts"
+        backLabel="Workouts"
+        title={formatDay(workout.date)}
+        right={<SaveStatus pending={pending} failed={failed} />}
+      />
 
       <main className="max-w-[760px] mx-auto px-4 py-5 flex flex-col gap-4">
         <WorkoutHeader workout={workout} logged={logged} total={detail.sets.length} onPatch={patchWorkout} onDelete={deleteWorkout} />
@@ -256,7 +264,7 @@ export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
 
       {/* Bottom action bar */}
       {unlogged > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)]/95 backdrop-blur border-t border-[var(--border)] pb-[env(safe-area-inset-bottom)]">
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)]/92 backdrop-blur-md border-t border-[var(--border)] pb-[env(safe-area-inset-bottom)] admin-sheet-up">
           <div className="max-w-[760px] mx-auto px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs text-[var(--text-muted)]">
               <span className="font-mono text-[var(--text)]">{unlogged}</span> planned set{unlogged === 1 ? "" : "s"} left

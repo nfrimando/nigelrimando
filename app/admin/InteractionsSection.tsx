@@ -5,7 +5,28 @@ import type { InteractionRow } from "@/app/api/admin/interactions/route";
 import type { PersonWithMeta } from "@/app/api/admin/persons/route";
 import type { LabelQueue } from "@/app/api/admin/interactions/label-queue/route";
 import { personLabel, sentimentText, shortName } from "@/lib/people";
-import { Sheet, Spinner, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn, todayPH } from "./ui";
+import {
+  Card,
+  Combobox,
+  EmptyState,
+  Fab,
+  Field,
+  PageHeader,
+  SearchField,
+  Sheet,
+  Skeleton,
+  Spinner,
+  formatDay,
+  ghostBtn,
+  iconBtn,
+  inputClass,
+  labelClass,
+  primaryBtn,
+  relativeDay,
+  secondaryBtn,
+  todayPH,
+  useFeedback,
+} from "./ui";
 import { Avatar, LabelQueueSheet, LabelTags, PersonLabelSheet, SentimentPicker, chip } from "./people-ui";
 
 const WINDOW_DAYS = 30;
@@ -27,7 +48,7 @@ function sentimentClasses(s: number | null): string {
 
 type PersonRef = { id: number; name: string; nickname: string | null; imageUrl: string | null };
 
-/** Search over all people; shows current labels so the right person is obvious. */
+/** Search over all people (↑/↓/Enter); shows current groups so the right person is obvious. */
 function PersonSearch({
   people,
   exclude,
@@ -39,37 +60,33 @@ function PersonSearch({
   onPick: (p: PersonWithMeta) => void;
   autoFocus?: boolean;
 }) {
-  const [q, setQ] = useState("");
-  const matches = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return [];
-    return people
-      .filter((p) => !exclude.has(p.id) && `${p.name} ${p.nickname ?? ""}`.toLowerCase().includes(s))
-      .sort((a, b) => b.recent - a.recent || b.interactions - a.interactions)
-      .slice(0, 8);
-  }, [people, q, exclude]);
-
+  const items = useMemo(
+    () =>
+      people
+        .filter((p) => !exclude.has(p.id))
+        .sort((a, b) => b.recent - a.recent || b.interactions - a.interactions),
+    [people, exclude],
+  );
   return (
-    <div className="flex flex-col gap-1">
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people…" className={inputClass} autoFocus={autoFocus} />
-      {matches.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          onClick={() => {
-            onPick(p);
-            setQ("");
-          }}
-          className="flex items-center gap-2.5 text-left px-2 py-2 rounded-[12px] hover:bg-[var(--surface-alt)]"
-        >
-          <Avatar name={shortName(p)} imageUrl={p.imageUrl} size={24} />
+    <Combobox
+      items={items}
+      itemKey={(p) => p.id}
+      itemText={(p) => `${p.name} ${p.nickname ?? ""}`}
+      renderItem={(p) => (
+        <span className="flex items-center gap-2.5 px-2.5 py-2">
+          <Avatar name={shortName(p)} imageUrl={p.imageUrl} size={28} />
           <span className="min-w-0 flex flex-col">
             <span className="text-sm text-[var(--text)] truncate">{personLabel(p)}</span>
             <LabelTags names={p.labels.map((l) => l.name)} />
           </span>
-        </button>
-      ))}
-    </div>
+        </span>
+      )}
+      onPick={onPick}
+      placeholder="Search people…"
+      emptyText="No one matches."
+      inline
+      autoFocus={autoFocus}
+    />
   );
 }
 
@@ -83,6 +100,7 @@ export default function InteractionsSection() {
   const [people, setPeople] = useState<PersonWithMeta[]>([]);
   const [queue, setQueue] = useState<LabelQueue | null>(null);
   const [fetching, setFetching] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
 
   const [logDate, setLogDate] = useState<string | null>(null);
@@ -101,6 +119,7 @@ export default function InteractionsSection() {
       }
     } finally {
       setFetching(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -145,99 +164,108 @@ export default function InteractionsSection() {
   const visibleDates = filtering ? allDates.filter((d) => byDate.has(d)) : allDates;
 
   return (
-    <div className="flex flex-col gap-4">
+    <section>
+      <PageHeader
+        title="Interactions"
+        subtitle="Who I spent time with, and how it felt"
+        busy={fetching && loaded}
+        actions={
+          <button onClick={() => setLogDate(today)} className={`${primaryBtn} hidden md:inline-flex`}>
+            + Log
+          </button>
+        }
+      />
+
       {queue && queue.unlabelled > 0 && (
         <button
           onClick={() => setShowQueue(true)}
-          className="flex items-center justify-between gap-3 text-left rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 hover:bg-[var(--surface-alt)] transition-colors duration-200"
+          className="w-full mb-3 flex items-center justify-between gap-3 text-left rounded-[20px] border border-[var(--warm)]/25 bg-[var(--warm)]/[0.05] px-4 py-3 hover:bg-[var(--warm)]/[0.09] transition-colors duration-200"
         >
-          <span className="text-sm text-[var(--text)]">
+          <span className="text-sm text-[var(--text)] min-w-0">
             <span className="font-medium">{queue.unlabelled} people without a group</span>
-            <span className="text-[var(--text-muted)]"> · {Math.round(queue.labelledShare * 100)}% of interactions grouped</span>
+            <span className="block text-xs text-[var(--text-muted)]">{Math.round(queue.labelledShare * 100)}% of interactions grouped</span>
           </span>
-          <span className="text-xs font-medium text-[var(--accent)] shrink-0">Group them →</span>
+          <span className="text-xs font-medium text-[var(--warm)] shrink-0">Group them →</span>
         </button>
       )}
 
-      <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2">
-            Interactions {fetching && <Spinner />}
-          </h2>
-          <button onClick={() => setLogDate(today)} className={primaryBtn}>
-            + Log
-          </button>
-        </div>
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter by person, group or note…"
-          className={`${inputClass} mb-2`}
-        />
+      <SearchField value={search} onChange={setSearch} placeholder="Filter by person, group or note…" className="mb-3" />
 
-        <div className="flex flex-col divide-y divide-[var(--border)]">
-          {visibleDates.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)] py-3">No interactions match “{search.trim()}”.</p>
-          ) : (
-            visibleDates.map((date) => {
+      {!loaded ? (
+        <Skeleton rows={7} />
+      ) : visibleDates.length === 0 ? (
+        <Card>
+          <EmptyState title={`No interactions match “${search.trim()}”.`} />
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <ul className="divide-y divide-[var(--border)]">
+            {visibleDates.map((date) => {
               const dayRows = byDate.get(date) ?? [];
               return (
-                <div key={date} className="flex flex-col sm:flex-row sm:items-baseline gap-1.5 sm:gap-4 py-3">
-                  <div className="sm:w-36 shrink-0 flex items-center gap-2">
-                    <span className="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap">{formatDay(date)}</span>
-                    {date === today && <span className="text-[10px] uppercase tracking-wide font-semibold text-[var(--accent)]">Today</span>}
+                <li key={date} className="flex items-start gap-3 px-4 py-3 min-h-[56px]">
+                  <div className="w-16 sm:w-28 shrink-0 pt-1">
+                    <span className={`block text-xs whitespace-nowrap ${date === today ? "font-semibold text-[var(--accent)]" : "text-[var(--text-muted)]"}`}>
+                      {relativeDay(date)}
+                    </span>
+                    {relativeDay(date) !== formatDay(date) && (
+                      <span className="hidden sm:block font-mono text-[10px] text-[var(--text-muted)]/80">{formatDay(date)}</span>
+                    )}
                   </div>
-                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1 gap-y-1.5">
-                    {dayRows.map((row, idx) => (
-                      <span key={row.id} className="inline-flex items-center">
-                        <button
-                          onClick={() => setEditing(row)}
-                          title={[row.labels.map((l) => l.name).join(", "), sentimentText(row.sentiment)].filter(Boolean).join(" · ")}
-                          className="inline-flex items-center gap-1.5 rounded-full px-1 py-0.5 hover:bg-[var(--surface-alt)] transition-colors"
-                        >
-                          {row.personImageUrl && <Avatar name={row.personName ?? "?"} imageUrl={row.personImageUrl} size={20} />}
-                          <span className={`text-sm ${row.personName ? sentimentClasses(row.sentiment) : "italic text-[var(--text-muted)]"}`}>
-                            {row.personName ?? row.note ?? "—"}
-                          </span>
-                          {row.personId != null && row.labels.length === 0 && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--warm)] opacity-60" title="No group" />
-                          )}
-                        </button>
-                        {idx < dayRows.length - 1 && <span className="text-[var(--text-muted)]">,</span>}
-                      </span>
+                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                    {dayRows.map((row) => (
+                      <button
+                        key={row.id}
+                        onClick={() => setEditing(row)}
+                        title={[row.labels.map((l) => l.name).join(", "), sentimentText(row.sentiment)].filter(Boolean).join(" · ")}
+                        className="inline-flex items-center gap-1.5 min-h-8 rounded-full pl-1 pr-2.5 bg-[var(--surface-alt)]/60 hover:bg-[var(--surface-alt)] transition-colors duration-200"
+                      >
+                        {row.personImageUrl ? (
+                          <Avatar name={row.personName ?? "?"} imageUrl={row.personImageUrl} size={22} />
+                        ) : (
+                          <span className="w-1" />
+                        )}
+                        <span className={`text-sm ${row.personName ? sentimentClasses(row.sentiment) : "italic text-[var(--text-muted)]"}`}>
+                          {row.personName ?? row.note ?? "—"}
+                        </span>
+                        {row.personId != null && row.labels.length === 0 && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--warm)] opacity-60" title="No group" />
+                        )}
+                      </button>
                     ))}
                     <button
                       onClick={() => setLogDate(date)}
                       aria-label={`Log interactions for ${date}`}
-                      className={`text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors ${dayRows.length ? "ml-1 text-base leading-none px-1" : "text-xs font-medium"}`}
+                      className={`inline-flex items-center justify-center min-h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface-alt)] transition-colors duration-200 ${
+                        dayRows.length ? "w-8 text-base" : "px-2.5 text-xs font-medium border border-dashed border-[var(--border)]"
+                      }`}
                     >
                       {dayRows.length ? "+" : "+ Log"}
                     </button>
                   </div>
-                </div>
+                </li>
               );
-            })
-          )}
-        </div>
+            })}
+          </ul>
+        </Card>
+      )}
 
-        {!filtering && (!earliestDate || fromDate > earliestDate) && (
-          <button
-            onClick={loadOlder}
-            disabled={fetching}
-            className="mt-4 text-sm text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 inline-flex items-center gap-2"
-          >
+      {loaded && !filtering && (!earliestDate || fromDate > earliestDate) && (
+        <div className="flex justify-center pt-3">
+          <button onClick={loadOlder} disabled={fetching} className={secondaryBtn}>
             {fetching && <Spinner />}
             Load older
           </button>
-        )}
-      </section>
+        </div>
+      )}
+
+      <Fab onClick={() => setLogDate(today)} label="Log interactions" />
 
       {logDate && (
         <LogSheet
           date={logDate}
           people={people}
-          alreadyLogged={new Set((byDate.get(logDate) ?? []).map((r) => r.personId).filter((id): id is number => id != null))}
+          alreadyLogged={new Set(data.filter((r) => r.entryDate === logDate).map((r) => r.personId).filter((id): id is number => id != null))}
           onClose={() => setLogDate(null)}
           onSaved={() => {
             setLogDate(null);
@@ -272,7 +300,7 @@ export default function InteractionsSection() {
           }}
         />
       )}
-    </div>
+    </section>
   );
 }
 
@@ -333,24 +361,32 @@ function LogSheet({
   }
 
   return (
-    <Sheet title="Log interactions" onClose={onClose}>
+    <Sheet
+      title="Log interactions"
+      onClose={onClose}
+      footer={
+        <button onClick={save} disabled={saving || drafts.length === 0} className={`${primaryBtn} w-full`}>
+          {saving && <Spinner light />}
+          {drafts.length ? `Save ${drafts.length} ${drafts.length === 1 ? "person" : "people"}` : "Pick someone"}
+        </button>
+      }
+    >
       <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1.5">
-          <span className={labelClass}>Day</span>
+        <Field label="Day">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
-        </div>
+        </Field>
 
         {drafts.length > 0 && (
           <div className="flex flex-col gap-3">
             {drafts.map((d) => (
-              <div key={d.person.id} className="rounded-[14px] border border-[var(--border)] p-3 flex flex-col gap-2">
+              <div key={d.person.id} className="rounded-[16px] border border-[var(--border)] p-3 flex flex-col gap-2.5 admin-fade-in">
                 <div className="flex items-center gap-2">
                   <Avatar name={shortName(d.person)} imageUrl={d.person.imageUrl} size={24} />
                   <span className="flex-1 min-w-0 flex flex-col">
                     <span className="text-sm text-[var(--text)] truncate">{shortName(d.person)}</span>
                     <LabelTags names={d.person.labels.map((l) => l.name)} />
                   </span>
-                  <button type="button" onClick={() => setDrafts((x) => x.filter((y) => y.person.id !== d.person.id))} className="w-8 h-8 text-[var(--text-muted)] hover:text-[var(--warm)]" aria-label="Remove">
+                  <button type="button" onClick={() => setDrafts((x) => x.filter((y) => y.person.id !== d.person.id))} className={iconBtn} aria-label="Remove">
                     ✕
                   </button>
                 </div>
@@ -382,10 +418,6 @@ function LogSheet({
         </div>
 
         {error && <p className="text-sm text-red-500">{error}</p>}
-        <button onClick={save} disabled={saving || drafts.length === 0} className={`${primaryBtn} sticky bottom-0`}>
-          {saving && <Spinner light />}
-          {drafts.length ? `Save ${drafts.length} ${drafts.length === 1 ? "person" : "people"}` : "Pick someone"}
-        </button>
       </div>
     </Sheet>
   );
@@ -413,6 +445,7 @@ function EditSheet({
   const [note, setNote] = useState(row.note ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const { confirm, toast } = useFeedback();
 
   const person = people.find((p) => p.id === personId) ?? null;
 
@@ -433,16 +466,33 @@ function EditSheet({
   }
 
   async function remove() {
-    if (!confirm("Delete this interaction?")) return;
+    if (!(await confirm({ title: "Delete this interaction?", confirmLabel: "Delete", destructive: true }))) return;
     setSaving(true);
     const res = await fetch(`/api/admin/interactions/${row.id}`, { method: "DELETE" });
     setSaving(false);
-    if (res.ok) onSaved();
+    if (res.ok) {
+      toast("Interaction deleted");
+      onSaved();
+    }
     else setError("Couldn’t delete.");
   }
 
   return (
-    <Sheet title="Interaction" onClose={onClose}>
+    <Sheet
+      title="Interaction"
+      onClose={onClose}
+      footer={
+        <div className="flex gap-2">
+          <button onClick={remove} disabled={saving} className={`${ghostBtn} !text-[var(--warm)]`}>
+            Delete
+          </button>
+          <button onClick={save} disabled={saving} className={`${primaryBtn} flex-1`}>
+            {saving && <Spinner light />}
+            Save
+          </button>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className={labelClass}>Person</span>
@@ -453,10 +503,10 @@ function EditSheet({
                 <span className="text-sm text-[var(--text)] truncate">{personLabel(person)}</span>
                 <LabelTags names={row.labels.map((l) => l.name)} />
               </span>
-              <button type="button" onClick={() => onLabels(person)} className="text-xs font-medium text-[var(--accent)] hover:underline">
+              <button type="button" onClick={() => onLabels(person)} className="text-xs font-medium text-[var(--accent)] min-h-8 px-1.5">
                 Groups
               </button>
-              <button type="button" onClick={() => setChangingPerson(true)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+              <button type="button" onClick={() => setChangingPerson(true)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-8 px-1.5">
                 Change
               </button>
             </div>
@@ -488,16 +538,24 @@ function EditSheet({
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={`${inputClass} resize-y`} />
         </div>
         {error && <p className="text-sm text-red-500">{error}</p>}
-        <div className="flex gap-2">
-          <button onClick={save} disabled={saving} className={`${primaryBtn} flex-1`}>
-            {saving && <Spinner light />}
-            Save
-          </button>
-          <button onClick={remove} disabled={saving} className={`${secondaryBtn} text-[var(--warm)]`}>
-            Delete
-          </button>
-        </div>
       </div>
     </Sheet>
   );
+}
+
+/** "+ Log" from outside this tab (Today): loads people and what's already logged on `date`. */
+export function LogInteractionsSheet({ date, onClose, onSaved }: { date: string; onClose: () => void; onSaved: () => void }) {
+  const [people, setPeople] = useState<PersonWithMeta[] | null>(null);
+  const [logged, setLogged] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/admin/persons?with=meta").then((r) => (r.ok ? r.json() : [])),
+      fetch(`/api/admin/interactions?${new URLSearchParams({ from: date, to: date })}`).then((r) => (r.ok ? r.json() : { data: [] })),
+    ]).then(([p, day]) => {
+      setPeople(p);
+      setLogged(new Set((day.data ?? []).map((r: InteractionRow) => r.personId).filter((x: number | null): x is number => x != null)));
+    });
+  }, [date]);
+  if (!people) return null;
+  return <LogSheet date={date} people={people} alreadyLogged={logged} onClose={onClose} onSaved={onSaved} />;
 }

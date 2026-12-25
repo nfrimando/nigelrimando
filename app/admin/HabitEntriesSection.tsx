@@ -1,773 +1,397 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Habit, HabitEntry } from "@/lib/schema";
+import {
+  Card,
+  EmptyState,
+  Fab,
+  LoadMore,
+  PageHeader,
+  SearchField,
+  Sheet,
+  Skeleton,
+  Spinner,
+  formatDay,
+  inputClass,
+  primaryBtn,
+  relativeDay,
+  secondaryBtn,
+  shiftDay,
+  todayPH,
+  useDebounced,
+  useFeedback,
+} from "./ui";
 
-function Spinner({ light }: { light?: boolean }) {
-  return (
-    <span
-      className={`inline-block w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin ${light ? "border-white" : "border-[var(--accent)]"}`}
-    />
-  );
+const PAGE_SIZE = 100; // the API caps at 100
+export type EntryRow = HabitEntry & { habitLabel: string; habitKey: string };
+
+export async function fetchHabitList(): Promise<Habit[]> {
+  const res = await fetch("/api/admin/habits");
+  return res.ok ? res.json() : [];
 }
 
-function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+/** Entries for one date (the list API's `q` matches dates). */
+export async function fetchEntriesFor(date: string): Promise<EntryRow[]> {
+  const res = await fetch(`/api/admin/habit-entries?${new URLSearchParams({ q: date, limit: "100" })}`);
+  if (!res.ok) return [];
+  const json = await res.json();
+  return (json.data ?? []).filter((e: EntryRow) => e.date === date);
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, Math.round(v * 10) / 10));
+
+/** Chip tone for a logged value (no new colours: success / warm / accent / muted). */
+export function entryTone(habit: Pick<Habit, "valueType">, v: number | null): string {
+  if (v == null) return "bg-[var(--surface-alt)] text-[var(--text-muted)]";
+  if (habit.valueType === "binary") return v === 1 ? "bg-[var(--success)] text-white" : "bg-[var(--warm)] text-white";
+  if (habit.valueType === "scaled") return v >= 1 ? "bg-[var(--success)] text-white" : v <= 0 ? "bg-[var(--warm)] text-white" : "bg-[var(--success)]/55 text-white";
+  return v > 0 ? "bg-[var(--accent)] text-white" : "bg-[var(--surface-alt)] text-[var(--text-muted)]";
+}
+
+export function entryText(habit: Pick<Habit, "valueType" | "label">, v: number | null): string {
+  if (v == null) return habit.label;
+  if (habit.valueType === "binary") return `${v === 1 ? "✓" : "✗"} ${habit.label}`;
+  if (habit.valueType === "count") return `${habit.label} ×${v}`;
+  return `${habit.label} · ${v}`;
+}
+
+type Draft = { value: string; notes: string; entryId?: number; original: { value: string; notes: string } };
+
+/**
+ * Log or edit every habit for one day on a single screen (replaces the step-by-step wizard).
+ * Rows are pre-filled from that day's entries. Clearing a logged value deletes that entry.
+ * Keyboard (when a row is focused): binary 1 = done, 2 = not done; scaled 0 / 1 / 2 = 0.5, −/+ by 0.1.
+ */
+export function HabitDaySheet({ date: initialDate, habits, onClose, onSaved }: { date?: string; habits?: Habit[]; onClose: () => void; onSaved: () => void }) {
+  const [date, setDate] = useState(initialDate ?? todayPH());
+  const [allHabits, setAllHabits] = useState<Habit[]>(habits ?? []);
+  const [drafts, setDrafts] = useState<Record<number, Draft> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!habits) fetchHabitList().then(setAllHabits);
+  }, [habits]);
+
+  useEffect(() => {
+    let live = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset while the new day loads
+    setDrafts(null);
+    fetchEntriesFor(date).then((entries) => {
+      if (!live) return;
+      const d: Record<number, Draft> = {};
+      for (const e of entries) {
+        const value = e.numericValue != null ? String(e.numericValue) : "";
+        const notes = e.textValue ?? "";
+        d[e.habitId] = { value, notes, entryId: e.id, original: { value, notes } };
+      }
+      setDrafts(d);
+    });
+    return () => {
+      live = false;
+    };
+  }, [date]);
+
+  // Active habits, plus retired ones that have an entry this day.
+  const shown = allHabits.filter((h) => h.isActive || drafts?.[h.id]?.entryId);
+  const get = (id: number): Draft => drafts?.[id] ?? { value: "", notes: "", original: { value: "", notes: "" } };
+  const set = (id: number, patch: Partial<Pick<Draft, "value" | "notes">>) => setDrafts((d) => ({ ...(d ?? {}), [id]: { ...get(id), ...patch } }));
+  const changed = shown.filter((h) => {
+    const d = get(h.id);
+    return d.value !== d.original.value || d.notes !== d.original.notes;
+  });
+  const logged = shown.filter((h) => get(h.id).value !== "").length;
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const results = await Promise.all(
+        changed.map((h) => {
+          const d = get(h.id);
+          const body = JSON.stringify({ date, habitId: String(h.id), numericValue: d.value, textValue: d.notes });
+          const headers = { "Content-Type": "application/json" };
+          if (d.entryId && d.value === "" && d.notes === "") return fetch(`/api/admin/habit-entries/${d.entryId}`, { method: "DELETE" });
+          if (d.entryId) return fetch(`/api/admin/habit-entries/${d.entryId}`, { method: "PATCH", headers, body });
+          return fetch("/api/admin/habit-entries", { method: "POST", headers, body });
+        }),
+      );
+      const failed = results.filter((r) => !r.ok).length;
+      if (failed) return setError(`${failed} ${failed === 1 ? "habit" : "habits"} didn’t save. Try again.`);
+      onSaved();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onRowKey(h: Habit, e: React.KeyboardEvent) {
+    if ((e.target as HTMLElement).tagName === "INPUT") return;
+    const v = get(h.id).value;
+    const map: Record<string, Record<string, string | ((v: string) => string)>> = {
+      binary: { "1": "1", "2": "0" },
+      scaled: { "0": "0", "1": "1", "2": "0.5", "-": (x) => String(clamp01((parseFloat(x) || 0) - 0.1)), "+": (x) => String(clamp01((parseFloat(x) || 0) + 0.1)), "=": (x) => String(clamp01((parseFloat(x) || 0) + 0.1)) },
+    };
+    const action = map[h.valueType]?.[e.key];
+    if (action == null) return;
+    e.preventDefault();
+    set(h.id, { value: typeof action === "function" ? action(v) : action });
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={onClose}>
-      <div
-        className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6 w-full max-w-lg shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="font-heading font-bold text-base text-[var(--text)] mb-4">{title}</h3>
-        {children}
+    <Sheet
+      title="Log habits"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="text-xs text-[var(--text-muted)] mr-auto">
+            {logged}/{shown.length} logged
+          </span>
+          <button type="button" onClick={save} disabled={busy || changed.length === 0} className={primaryBtn}>
+            {busy && <Spinner light />}
+            {changed.length ? `Save ${changed.length}` : "Saved"}
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setDate(shiftDay(date, -1))} className={`${secondaryBtn} px-3`} aria-label="Previous day">
+            ‹
+          </button>
+          <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className={`${inputClass} flex-1 text-center`} aria-label="Date" />
+          <button type="button" onClick={() => setDate(shiftDay(date, 1))} className={`${secondaryBtn} px-3`} aria-label="Next day">
+            ›
+          </button>
+        </div>
+        <p className="text-xs text-[var(--text-muted)] -mt-2 text-center">{relativeDay(date)}</p>
+
+        {drafts === null ? (
+          <div className="py-10 flex justify-center">
+            <Spinner />
+          </div>
+        ) : (
+          <ul className="flex flex-col divide-y divide-[var(--border)] -mx-1">
+            {shown.map((h) => {
+              const d = get(h.id);
+              const num = d.value === "" ? null : Number(d.value);
+              return (
+                <li key={h.id} tabIndex={0} onKeyDown={(e) => onRowKey(h, e)} className="px-1 py-3 flex flex-col gap-2 rounded-[12px] focus:outline-none focus-visible:bg-[var(--surface-alt)]/60">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-[var(--text)] truncate">
+                        {h.label}
+                        {!h.isActive && <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)]">inactive</span>}
+                      </span>
+                      {h.description && <span className="block text-xs text-[var(--text-muted)] truncate">{h.description}</span>}
+                    </span>
+                    {h.valueType === "binary" ? (
+                      <div className="flex gap-1 shrink-0">
+                        {[
+                          { v: "1", label: "Done", on: "bg-[var(--success)] text-white border-transparent" },
+                          { v: "0", label: "Not", on: "bg-[var(--warm)] text-white border-transparent" },
+                        ].map((o) => (
+                          <button
+                            key={o.v}
+                            type="button"
+                            onClick={() => set(h.id, { value: d.value === o.v ? "" : o.v })}
+                            className={`min-h-10 px-3.5 rounded-[12px] text-xs font-medium border transition-colors duration-200 ${d.value === o.v ? o.on : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"}`}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : h.valueType === "scaled" ? (
+                      <div className="flex gap-1 shrink-0">
+                        {["0", "0.5", "1"].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => set(h.id, { value: d.value === v ? "" : v })}
+                            className={`min-h-10 w-11 rounded-[12px] font-mono text-xs border transition-colors duration-200 ${d.value === v ? `${entryTone(h, Number(v))} border-transparent` : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"}`}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={["0", "0.5", "1"].includes(d.value) ? "" : d.value}
+                          onChange={(e) => set(h.id, { value: e.target.value.replace(/[^0-9.]/g, "") })}
+                          placeholder="…"
+                          aria-label={`${h.label} custom value`}
+                          className="w-12 min-h-10 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] text-center font-mono text-xs"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button type="button" onClick={() => set(h.id, { value: String(Math.max(0, (num ?? 0) - 1)) })} className="w-10 h-10 rounded-[12px] border border-[var(--border)] text-[var(--text-muted)]" aria-label="Decrease">
+                          −
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={d.value}
+                          onChange={(e) => set(h.id, { value: e.target.value.replace(/[^0-9.]/g, "") })}
+                          placeholder="—"
+                          aria-label={`${h.label} count`}
+                          className="w-12 h-10 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] text-center font-mono text-sm"
+                        />
+                        <button type="button" onClick={() => set(h.id, { value: String((num ?? 0) + 1) })} className="w-10 h-10 rounded-[12px] border border-[var(--border)] text-[var(--text-muted)]" aria-label="Increase">
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {(d.value !== "" || d.notes) && (
+                    <input value={d.notes} onChange={(e) => set(h.id, { notes: e.target.value })} placeholder="Note (optional)" className={`${inputClass} min-h-9 py-1.5 text-xs`} />
+                  )}
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="py-8 text-center text-sm text-[var(--text-muted)]">No active habits. Add some under Setup → Habits.</li>}
+          </ul>
+        )}
+        <p className="hidden sm:block text-[11px] text-[var(--text-muted)]">
+          Tip: focus a row, then 1/2 for done/not done; for scaled habits 0, 1, 2 (=0.5), −/+.
+        </p>
+        {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
-    </div>
+    </Sheet>
   );
 }
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-const submitClass =
-  "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200 disabled:opacity-50";
-const cancelClass =
-  "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200";
-
-const PAGE_SIZE = 200;
-
-function adjustScale(val: string, delta: number): string {
-  const current = parseFloat(val) || 0;
-  const adjusted = Math.min(1, Math.max(0, current + delta));
-  return (Math.round(adjusted * 10) / 10).toFixed(1);
-}
-
-function formatDate(dateStr: string): { long: string; day: string } {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  return {
-    long: date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
-    day: date.toLocaleDateString("en-US", { weekday: "long" }),
-  };
-}
-
-type EntryRow = HabitEntry & { habitLabel: string; habitKey: string };
-type FormState = { date: string; habitId: string; numericValue: string; textValue: string };
-type LogForm = { numericValue: string; textValue: string };
-
-const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
-const defaultForm: FormState = { date: today, habitId: "", numericValue: "", textValue: "" };
-const defaultLogForm: LogForm = { numericValue: "", textValue: "" };
 
 export default function HabitEntriesSection() {
+  const { toast } = useFeedback();
   const [data, setData] = useState<EntryRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [loaded, setLoaded] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [search, setSearch] = useState("");
-
+  const q = useDebounced(search.trim(), 300);
   const [habits, setHabits] = useState<Habit[]>([]);
+  const [dayOpen, setDayOpen] = useState<string | null>(null);
 
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [form, setForm] = useState<FormState>(defaultForm);
-  const [addError, setAddError] = useState("");
-  const [addLoading, setAddLoading] = useState(false);
-
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editForm, setEditForm] = useState<FormState>(defaultForm);
-  const [editError, setEditError] = useState("");
-  const [saveError, setSaveError] = useState("");
-
-  // Log Habits wizard
-  const [showLogModal, setShowLogModal] = useState(false);
-  const [logDate, setLogDate] = useState(today);
-  const [logStep, setLogStep] = useState(0);
-  const [logValues, setLogValues] = useState<Record<number, LogForm>>({});
-  const [currentLogForm, setCurrentLogForm] = useState<LogForm>(defaultLogForm);
-  const [logLoading, setLogLoading] = useState(false);
-  const [logError, setLogError] = useState("");
-
-  async function fetchHabits() {
-    const res = await fetch("/api/admin/habits");
-    if (res.ok) setHabits(await res.json());
-  }
-
-  async function fetchPage(p: number, q: string) {
+  const fetchPage = useCallback(async (p: number, query: string) => {
     setFetching(true);
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(PAGE_SIZE) });
-      if (q) params.set("q", q);
+      if (query) params.set("q", query);
       const res = await fetch(`/api/admin/habit-entries?${params}`);
       if (res.ok) {
         const json = await res.json();
-        setData(json.data ?? []);
+        setData((prev) => (p === 1 ? json.data ?? [] : [...prev, ...(json.data ?? [])]));
         setTotal(json.total ?? 0);
         setPage(json.page ?? p);
         setTotalPages(json.totalPages || 1);
       }
     } finally {
       setFetching(false);
+      setLoaded(true);
     }
-  }
-
-  useEffect(() => {
-    fetchHabits();
-    fetchPage(1, "");
   }, []);
 
-  function handleSearchChange(value: string) {
-    setSearch(value);
-  }
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
+    fetchPage(1, q);
+  }, [fetchPage, q]);
+  useEffect(() => {
+    fetchHabitList().then(setHabits);
+  }, []);
 
-  function commitSearch(q: string) {
-    const trimmed = q.trim();
-    if (trimmed.length === 0 || trimmed.length >= 3) {
-      fetchPage(1, trimmed);
-    }
-  }
-
-  function goToPage(p: number) {
-    fetchPage(p, search.trim());
-  }
-
-  async function handleAdd(e: React.FormEvent) {
-    e.preventDefault();
-    setAddError("");
-    setAddLoading(true);
-    try {
-      const res = await fetch("/api/admin/habit-entries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
-      if (res.ok) {
-        setForm(defaultForm);
-        setShowAddModal(false);
-        fetchPage(page, search.trim());
-      } else {
-        const json = await res.json();
-        setAddError(json.error || "Failed to add entry.");
-      }
-    } finally {
-      setAddLoading(false);
-    }
-  }
-
-  function startEdit(row: EntryRow) {
-    setEditingId(row.id);
-    setEditForm({
-      date: row.date,
-      habitId: String(row.habitId),
-      numericValue: row.numericValue != null ? String(row.numericValue) : "",
-      textValue: row.textValue ?? "",
-    });
-    setEditError("");
-  }
-
-  async function handleEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingId) return;
-
-    const id = editingId;
-    const originalRow = data.find((r) => r.id === id)!;
-    const matchedHabit = habits.find((h) => h.id === Number(editForm.habitId));
-    const optimistic: EntryRow = {
-      ...originalRow,
-      date: editForm.date,
-      habitId: Number(editForm.habitId),
-      numericValue: editForm.numericValue !== "" ? Number(editForm.numericValue) : null,
-      textValue: editForm.textValue || null,
-      habitLabel: matchedHabit?.label ?? originalRow.habitLabel,
-      habitKey: matchedHabit?.key ?? originalRow.habitKey,
-    };
-
-    setData((prev) => prev.map((r) => (r.id === id ? optimistic : r)));
-    setEditingId(null);
-
-    const res = await fetch(`/api/admin/habit-entries/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(editForm),
-    });
-    if (res.ok) {
-      fetchPage(page, search.trim());
-    } else {
-      const json = await res.json();
-      setData((prev) => prev.map((r) => (r.id === id ? originalRow : r)));
-      setEditingId(id);
-      setEditError(json.error || "Failed to update entry.");
-      setSaveError("Failed to save. Changes reverted.");
-      setTimeout(() => setSaveError(""), 3000);
-    }
-  }
-
-  async function handleDelete(id: number) {
-    if (!confirm("Delete this habit entry? This cannot be undone.")) return;
-    await fetch(`/api/admin/habit-entries/${id}`, { method: "DELETE" });
-    fetchPage(page, search.trim());
-  }
-
-  const dateGroups = useMemo<[string, EntryRow[]][]>(() => {
-    const map = new Map<string, EntryRow[]>();
-    for (const row of data) {
-      if (!map.has(row.date)) map.set(row.date, []);
-      map.get(row.date)!.push(row);
-    }
-    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  const byDate = useMemo(() => {
+    const m = new Map<string, EntryRow[]>();
+    for (const r of data) m.set(r.date, [...(m.get(r.date) ?? []), r]);
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [data]);
-
-  // Log Habits wizard helpers
-  const activeHabits = habits.filter((h) => h.isActive);
-  const currentHabit = activeHabits[logStep];
-  const isLastStep = logStep === activeHabits.length - 1;
-
-  function openLogModal() {
-    setLogDate(today);
-    setLogStep(0);
-    setLogValues({});
-    setCurrentLogForm(defaultLogForm);
-    setLogError("");
-    setShowLogModal(true);
-  }
-
-  function logPrev() {
-    const newValues = { ...logValues };
-    if (currentLogForm.numericValue !== "" || currentLogForm.textValue !== "") {
-      newValues[currentHabit.id] = currentLogForm;
-    }
-    const prevHabit = activeHabits[logStep - 1];
-    setLogValues(newValues);
-    setCurrentLogForm(newValues[prevHabit.id] ?? defaultLogForm);
-    setLogStep((s) => s - 1);
-  }
-
-  function advanceStep(includeCurrentValue: boolean) {
-    const newValues = { ...logValues };
-    if (includeCurrentValue && (currentLogForm.numericValue !== "" || currentLogForm.textValue !== "")) {
-      newValues[currentHabit.id] = currentLogForm;
-    } else if (!includeCurrentValue) {
-      delete newValues[currentHabit.id];
-    }
-
-    if (isLastStep) {
-      submitLog(newValues);
-    } else {
-      const nextHabit = activeHabits[logStep + 1];
-      setLogValues(newValues);
-      setCurrentLogForm(newValues[nextHabit.id] ?? defaultLogForm);
-      setLogStep((s) => s + 1);
-    }
-  }
-
-  const advanceStepRef = useRef(advanceStep);
-  advanceStepRef.current = advanceStep;
-
-  const countInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!showLogModal || !currentHabit) return;
-    if (currentHabit.valueType === "count") {
-      countInputRef.current?.focus();
-    } else if (currentHabit.valueType === "scaled") {
-      setCurrentLogForm((f) => (f.numericValue === "" ? { ...f, numericValue: "0" } : f));
-    }
-  }, [logStep, showLogModal, currentHabit?.valueType]);
-
-  useEffect(() => {
-    if (!showLogModal || !currentHabit) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement;
-      const isInput = target.tagName === "INPUT";
-      if (logLoading) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        advanceStepRef.current(true);
-      } else if (!isInput) {
-        if (currentHabit.valueType === "binary") {
-          if (e.key === "1") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: "1" }));
-          } else if (e.key === "2") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: "0" }));
-          }
-        } else if (currentHabit.valueType === "scaled") {
-          if (e.key === "0") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: "0" }));
-          } else if (e.key === "1") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: "1" }));
-          } else if (e.key === "2") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: "0.5" }));
-          } else if (e.key === "-") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: adjustScale(f.numericValue, -0.1) }));
-          } else if (e.key === "+" || e.key === "=") {
-            e.preventDefault();
-            setCurrentLogForm((f) => ({ ...f, numericValue: adjustScale(f.numericValue, 0.1) }));
-          }
-        }
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showLogModal, currentHabit, logLoading]);
-
-  async function submitLog(finalValues: Record<number, LogForm>) {
-    const entries = Object.entries(finalValues).map(([habitId, vals]) => ({
-      date: logDate,
-      habitId,
-      numericValue: vals.numericValue,
-      textValue: vals.textValue,
-    }));
-
-    if (entries.length === 0) {
-      setShowLogModal(false);
-      return;
-    }
-
-    setLogLoading(true);
-    setLogError("");
-    try {
-      const results = await Promise.all(
-        entries.map((entry) =>
-          fetch("/api/admin/habit-entries", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(entry),
-          })
-        )
-      );
-      const failed = results.filter((r) => !r.ok);
-      if (failed.length > 0) {
-        setLogError(`${failed.length} entr${failed.length === 1 ? "y" : "ies"} failed to save.`);
-      } else {
-        setShowLogModal(false);
-        fetchPage(page, search.trim());
-      }
-    } catch {
-      setLogError("Failed to save entries. Please try again.");
-    } finally {
-      setLogLoading(false);
-    }
-  }
+  const active = habits.filter((h) => h.isActive);
+  const habitById = new Map(habits.map((h) => [h.id, h]));
+  const today = todayPH();
+  const hasToday = byDate.some(([d]) => d === today);
 
   return (
-    <div className="flex flex-col gap-6">
-      <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6">
-        {saveError && <p className="text-sm text-red-500 mb-3">{saveError}</p>}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2">
-            Habit Entries · {dateGroups.length} {dateGroups.length === 1 ? "day" : "days"}
-            <span className="text-[var(--text-muted)] font-normal text-sm">({total} entries)</span>
-            {fetching && <Spinner />}
-          </h2>
-          <div className="flex items-center gap-3">
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              onBlur={(e) => commitSearch(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") commitSearch(search); }}
-              placeholder="Search…"
-              className={`${inputClass} max-w-[180px]`}
-            />
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title="Habits log"
+        subtitle={loaded ? `${byDate.length} days · ${total.toLocaleString()} entries` : undefined}
+        busy={fetching && loaded}
+        actions={
+          <button onClick={() => setDayOpen(today)} disabled={!active.length} className={`${primaryBtn} hidden md:inline-flex`}>
+            Log today
+          </button>
+        }
+      />
+      <SearchField value={search} onChange={setSearch} placeholder="Search habit or date (YYYY-MM-DD)…" />
+
+      {!loaded ? (
+        <Skeleton />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {!hasToday && !q && active.length > 0 && (
             <button
-              onClick={openLogModal}
-              disabled={activeHabits.length === 0}
-              className={`${cancelClass} disabled:opacity-40 disabled:cursor-not-allowed`}
+              onClick={() => setDayOpen(today)}
+              className="rounded-[20px] border border-dashed border-[var(--accent)]/50 bg-[var(--accent)]/[0.04] px-4 py-4 text-left hover:bg-[var(--accent)]/[0.07] transition-colors duration-200"
             >
-              Log Habits
+              <span className="block text-sm font-medium text-[var(--text)]">Today isn’t logged yet</span>
+              <span className="block text-xs text-[var(--text-muted)] mt-0.5">{active.length} habits · tap to log</span>
             </button>
-            <button
-              onClick={() => { setForm(defaultForm); setAddError(""); setShowAddModal(true); }}
-              className={submitClass}
-            >
-              + Add entry
-            </button>
-          </div>
+          )}
+          {byDate.length === 0 ? (
+            <EmptyState title={q ? "No entries match." : "No entries yet."} />
+          ) : (
+            byDate.map(([date, entries]) => {
+              const byHabit = new Map(entries.map((e) => [e.habitId, e]));
+              const missing = q ? [] : active.filter((h) => !byHabit.has(h.id));
+              return (
+                <Card key={date} as="div">
+                  <button type="button" onClick={() => setDayOpen(date)} className="w-full text-left px-4 py-3.5 flex flex-col gap-2.5 rounded-[20px]">
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-[var(--text)]">
+                        {relativeDay(date)}
+                        {relativeDay(date) !== formatDay(date) && <span className="font-normal text-[var(--text-muted)]"> · {formatDay(date)}</span>}
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                        {entries.length}/{active.length || entries.length}
+                      </span>
+                    </span>
+                    <span className="flex flex-wrap gap-1.5">
+                      {entries.map((e) => {
+                        const h = habitById.get(e.habitId) ?? { valueType: "binary", label: e.habitLabel };
+                        return (
+                          <span key={e.id} title={e.textValue ?? undefined} className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${entryTone(h, e.numericValue)}`}>
+                            {entryText({ ...h, label: e.habitLabel }, e.numericValue)}
+                            {e.textValue ? " ·✎" : ""}
+                          </span>
+                        );
+                      })}
+                      {missing.map((h) => (
+                        <span key={h.id} className="rounded-full px-2.5 py-1 text-[11px] border border-dashed border-[var(--border)] text-[var(--text-muted)]">
+                          {h.label}
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                </Card>
+              );
+            })
+          )}
+          {page < totalPages && <LoadMore onClick={() => fetchPage(page + 1, q)} loading={fetching} />}
         </div>
-
-        {data.length === 0 ? (
-          <p className="text-sm text-[var(--text-muted)]">No habit entries found.</p>
-        ) : (
-          <>
-            <div className="flex flex-col divide-y divide-[var(--border)]">
-              {dateGroups.map(([date, entries]) => {
-                const { long: longDate, day: dayOfWeek } = formatDate(date);
-                const entryByHabitId = new Map(entries.map((e) => [e.habitId, e]));
-                // Inactive habits that have entries for this date (show logged, no gap pill)
-                const inactiveEntries = entries.filter((e) => !activeHabits.find((h) => h.id === e.habitId));
-                return (
-                  <div key={date} className="py-4 first:pt-0 last:pb-0">
-                    <div className="flex items-baseline gap-2 mb-3">
-                      <span className="font-mono text-xs text-[var(--text-muted)]">{date}</span>
-                      <span className="text-sm font-semibold text-[var(--text)]">{longDate}</span>
-                      <span className="text-xs text-[var(--text-muted)]">{dayOfWeek}</span>
-                    </div>
-                    <div className="flex flex-col gap-3">
-                      {(["binary", "scaled", "count"] as const)
-                        .map((vt) => ({ type: vt, habits: activeHabits.filter((h) => h.valueType === vt) }))
-                        .filter((g) => g.habits.length > 0)
-                        .map((group) => (
-                          <div key={group.type}>
-                            <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                              {group.type}
-                            </span>
-                            <div className="flex flex-wrap gap-2 mt-1.5">
-                              {group.habits.map((habit) => {
-                                const entry = entryByHabitId.get(habit.id);
-                                if (entry) {
-                                  const v = entry.numericValue ?? 0;
-                                  let bgClass: string;
-                                  let label: string;
-
-                                  if (habit.valueType === "binary") {
-                                    bgClass = v === 1
-                                      ? "bg-[var(--success)] text-white hover:opacity-80"
-                                      : "bg-[var(--warm)] text-white hover:opacity-80";
-                                    label = v === 1 ? `✓ ${habit.label}` : `✗ ${habit.label}`;
-                                  } else if (habit.valueType === "scaled") {
-                                    bgClass = v === 0
-                                      ? "bg-[var(--warm)] text-white hover:opacity-80"
-                                      : v >= 1
-                                      ? "bg-[var(--success)] text-white hover:opacity-80"
-                                      : "bg-amber-500 text-white hover:opacity-80";
-                                    label = `${habit.label} · ${v}`;
-                                  } else {
-                                    bgClass = v > 0
-                                      ? "bg-[var(--accent)] text-white hover:opacity-80"
-                                      : "bg-[var(--surface-alt)] text-[var(--text-muted)] border border-[var(--border)] hover:opacity-80";
-                                    label = v > 0 ? `${habit.label} ×${v}` : `${habit.label} · 0`;
-                                  }
-
-                                  return (
-                                    <button
-                                      key={habit.id}
-                                      onClick={() => startEdit(entry)}
-                                      title={entry.textValue ? `Notes: ${entry.textValue}` : undefined}
-                                      className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${bgClass}`}
-                                    >
-                                      {label}
-                                    </button>
-                                  );
-                                }
-                                return (
-                                  <button
-                                    key={habit.id}
-                                    onClick={() => {
-                                      setForm({ date, habitId: String(habit.id), numericValue: "", textValue: "" });
-                                      setAddError("");
-                                      setShowAddModal(true);
-                                    }}
-                                    className="px-3 py-1 rounded-full text-xs font-medium border border-dashed border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
-                                  >
-                                    {habit.label} —
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ))}
-                      {inactiveEntries.length > 0 && (
-                        <div className="flex flex-wrap gap-2">
-                          {inactiveEntries.map((entry) => (
-                            <button
-                              key={entry.id}
-                              onClick={() => startEdit(entry)}
-                              title={`${entry.habitLabel}${entry.textValue ? ` · ${entry.textValue}` : ""}`}
-                              className="px-3 py-1 rounded-full text-xs font-medium bg-[var(--surface-alt)] text-[var(--text-muted)] border border-[var(--border)] hover:opacity-80 transition-colors"
-                            >
-                              {entry.habitLabel} · {entry.numericValue ?? "—"}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {totalPages > 1 && (
-              <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[var(--border)]">
-                <button onClick={() => goToPage(page - 1)} disabled={page <= 1} className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed">
-                  ← Prev
-                </button>
-                <span className="text-sm text-[var(--text-muted)]">Page {page} of {totalPages}</span>
-                <button onClick={() => goToPage(page + 1)} disabled={page >= totalPages} className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed">
-                  Next →
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {showAddModal && (
-        <Modal title="Add habit entry" onClose={() => setShowAddModal(false)}>
-          <form onSubmit={handleAdd} className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Date">
-                <input
-                  type="date"
-                  value={form.date}
-                  onChange={(e) => setForm({ ...form, date: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Habit">
-                <select
-                  value={form.habitId}
-                  onChange={(e) => setForm({ ...form, habitId: e.target.value })}
-                  required
-                  className={inputClass}
-                >
-                  <option value="">— select —</option>
-                  {habits.map((h) => (
-                    <option key={h.id} value={h.id}>{h.label}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Numeric Value (optional)">
-                <input
-                  type="number"
-                  step="any"
-                  value={form.numericValue}
-                  onChange={(e) => setForm({ ...form, numericValue: e.target.value })}
-                  placeholder="e.g. 0.5"
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Text Value (optional)">
-                <input
-                  type="text"
-                  value={form.textValue}
-                  onChange={(e) => setForm({ ...form, textValue: e.target.value })}
-                  placeholder="Notes…"
-                  className={inputClass}
-                />
-              </Field>
-            </div>
-            {addError && <p className="text-sm text-red-500">{addError}</p>}
-            <div className="flex gap-3 pt-1">
-              <button type="submit" disabled={addLoading} className={`${submitClass} inline-flex items-center gap-2`}>
-                {addLoading && <Spinner light />}
-                {addLoading ? "Adding…" : "Add entry"}
-              </button>
-              <button type="button" onClick={() => setShowAddModal(false)} className={cancelClass}>Cancel</button>
-            </div>
-          </form>
-        </Modal>
       )}
-
-      {showLogModal && currentHabit && (
-        <Modal title="Log Habits" onClose={() => setShowLogModal(false)}>
-          <div className="flex flex-col gap-5">
-            <div className="flex items-center justify-between gap-4">
-              <input
-                type="date"
-                value={logDate}
-                onChange={(e) => setLogDate(e.target.value)}
-                className={`${inputClass} w-auto`}
-              />
-              <span className="text-xs text-[var(--text-muted)] font-mono shrink-0">
-                {logStep + 1} / {activeHabits.length}
-              </span>
-            </div>
-
-            <div className="w-full bg-[var(--surface-alt)] rounded-full h-1">
-              <div
-                className="bg-[var(--accent)] h-1 rounded-full transition-all duration-200"
-                style={{ width: `${((logStep + 1) / activeHabits.length) * 100}%` }}
-              />
-            </div>
-
-            <div>
-              <p className="text-xs text-[var(--text-muted)] uppercase tracking-wide mb-1">{currentHabit.category}</p>
-              <h4 className="font-heading font-bold text-base text-[var(--text)]">{currentHabit.label}</h4>
-              {currentHabit.description && (
-                <p className="text-sm text-[var(--text-muted)] mt-0.5">{currentHabit.description}</p>
-              )}
-            </div>
-
-            <Field label={currentHabit.valueType === "binary" ? "Did you do it?" : "Value"}>
-              {currentHabit.valueType === "binary" ? (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCurrentLogForm((f) => ({ ...f, numericValue: f.numericValue === "1" ? "" : "1" }))}
-                    className={`px-4 py-2 rounded-[14px] text-sm font-medium border transition-colors ${
-                      currentLogForm.numericValue === "1"
-                        ? "bg-[var(--success)] text-white border-transparent"
-                        : "bg-[var(--surface-alt)] text-[var(--text-muted)] border-[var(--border)]"
-                    }`}
-                  >
-                    ✓ Done <span className="opacity-50 text-xs">[1]</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCurrentLogForm((f) => ({ ...f, numericValue: f.numericValue === "0" ? "" : "0" }))}
-                    className={`px-4 py-2 rounded-[14px] text-sm font-medium border transition-colors ${
-                      currentLogForm.numericValue === "0"
-                        ? "bg-[var(--warm)] text-white border-transparent"
-                        : "bg-[var(--surface-alt)] text-[var(--text-muted)] border-[var(--border)]"
-                    }`}
-                  >
-                    ✗ Not done <span className="opacity-50 text-xs">[2]</span>
-                  </button>
-                </div>
-              ) : currentHabit.valueType === "scaled" ? (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setCurrentLogForm((f) => ({ ...f, numericValue: adjustScale(f.numericValue, -0.1) }))}
-                      className="w-10 h-10 flex items-center justify-center rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-lg font-mono transition-colors shrink-0"
-                    >
-                      −
-                    </button>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={currentLogForm.numericValue}
-                      onChange={(e) => setCurrentLogForm((f) => ({ ...f, numericValue: e.target.value }))}
-                      className={`${inputClass} text-center font-mono`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setCurrentLogForm((f) => ({ ...f, numericValue: adjustScale(f.numericValue, 0.1) }))}
-                      className="w-10 h-10 flex items-center justify-center rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-lg font-mono transition-colors shrink-0"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    0 → 0 &nbsp;·&nbsp; 1 → 1 &nbsp;·&nbsp; 2 → 0.5 &nbsp;·&nbsp; −/+ adjust by 0.1
-                  </p>
-                </div>
-              ) : (
-                <input
-                  ref={countInputRef}
-                  type="number"
-                  step="1"
-                  min="0"
-                  value={currentLogForm.numericValue}
-                  onChange={(e) => setCurrentLogForm((f) => ({ ...f, numericValue: e.target.value }))}
-                  placeholder="e.g. 3"
-                  className={inputClass}
-                />
-              )}
-            </Field>
-
-            <Field label="Notes (optional)">
-              <input
-                type="text"
-                value={currentLogForm.textValue}
-                onChange={(e) => setCurrentLogForm((f) => ({ ...f, textValue: e.target.value }))}
-                placeholder="Any notes…"
-                className={inputClass}
-              />
-            </Field>
-
-            {logError && <p className="text-sm text-red-500">{logError}</p>}
-
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <button
-                type="button"
-                onClick={logPrev}
-                disabled={logStep === 0}
-                className={`${cancelClass} disabled:opacity-40 disabled:cursor-not-allowed`}
-              >
-                ← Back
-              </button>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => advanceStep(false)}
-                  disabled={logLoading}
-                  className={cancelClass}
-                >
-                  Skip
-                </button>
-                <button
-                  type="button"
-                  onClick={() => advanceStep(true)}
-                  disabled={logLoading}
-                  className={`${submitClass} inline-flex items-center gap-2`}
-                >
-                  {logLoading && <Spinner light />}
-                  {isLastStep ? "Finish" : "Next →"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {editingId !== null && (
-        <Modal title="Edit habit entry" onClose={() => setEditingId(null)}>
-          <form onSubmit={handleEdit} className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Date">
-                <input
-                  type="date"
-                  value={editForm.date}
-                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Habit">
-                <select
-                  value={editForm.habitId}
-                  onChange={(e) => setEditForm({ ...editForm, habitId: e.target.value })}
-                  required
-                  className={inputClass}
-                >
-                  <option value="">— select —</option>
-                  {habits.map((h) => (
-                    <option key={h.id} value={h.id}>{h.label}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Numeric Value (optional)">
-                <input
-                  type="number"
-                  step="any"
-                  value={editForm.numericValue}
-                  onChange={(e) => setEditForm({ ...editForm, numericValue: e.target.value })}
-                  placeholder="e.g. 0.5"
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Text Value (optional)">
-                <input
-                  type="text"
-                  value={editForm.textValue}
-                  onChange={(e) => setEditForm({ ...editForm, textValue: e.target.value })}
-                  placeholder="Notes…"
-                  className={inputClass}
-                />
-              </Field>
-            </div>
-            {editError && <p className="text-sm text-red-500">{editError}</p>}
-            <div className="flex gap-3 pt-1">
-              <button type="submit" className={submitClass}>Save changes</button>
-              <button type="button" onClick={() => setEditingId(null)} className={cancelClass}>Cancel</button>
-            </div>
-          </form>
-        </Modal>
+      <Fab onClick={() => setDayOpen(today)} label="Log habits" />
+      {dayOpen && (
+        <HabitDaySheet
+          date={dayOpen}
+          habits={habits}
+          onClose={() => setDayOpen(null)}
+          onSaved={() => {
+            fetchPage(1, q);
+            toast("Habits saved");
+          }}
+        />
       )}
     </div>
   );

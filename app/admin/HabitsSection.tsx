@@ -1,465 +1,274 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Habit } from "@/lib/schema";
+import {
+  EmptyState,
+  Fab,
+  Field,
+  List,
+  ListRow,
+  PageHeader,
+  SearchField,
+  Segmented,
+  Sheet,
+  Skeleton,
+  Spinner,
+  Switch,
+  chip,
+  ghostBtn,
+  inputClass,
+  labelClass,
+  primaryBtn,
+  useFeedback,
+} from "./ui";
 
-function Spinner({ light }: { light?: boolean }) {
+const HABIT_CATEGORIES = ["work", "health", "relationships", "hobbies", "lifestyle"];
+const HABIT_VALUE_TYPES = ["binary", "scaled", "count"] as const;
+const VALUE_HINT: Record<string, string> = {
+  binary: "Done or not",
+  scaled: "0 to 1 (e.g. 0.5 = halfway)",
+  count: "A number (e.g. 3 glasses)",
+};
+
+type Form = { key: string; label: string; description: string; category: string; valueType: string; isActive: boolean; isPublic: boolean };
+
+function HabitSheet({ habit, onClose, onSaved, onDeleted }: { habit?: Habit; onClose: () => void; onSaved: (h: Habit, isNew: boolean) => void; onDeleted: (id: number) => void }) {
+  const { confirm } = useFeedback();
+  const [form, setForm] = useState<Form>(
+    habit
+      ? {
+          key: habit.key,
+          label: habit.label,
+          description: habit.description ?? "",
+          category: habit.category,
+          valueType: habit.valueType,
+          isActive: habit.isActive,
+          isPublic: habit.isPublic ?? false,
+        }
+      : { key: "", label: "", description: "", category: "health", valueType: "binary", isActive: true, isPublic: false },
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const body = habit
+        ? { label: form.label, description: form.description, category: form.category, valueType: form.valueType, isActive: form.isActive, isPublic: form.isPublic }
+        : { key: form.key, label: form.label, description: form.description, category: form.category, valueType: form.valueType, isActive: form.isActive };
+      const res = await fetch(habit ? `/api/admin/habits/${habit.id}` : "/api/admin/habits", {
+        method: habit ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) return setError(json.error || "Couldn’t save.");
+      onSaved(json as Habit, !habit);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!habit) return;
+    if (!(await confirm({ title: `Delete “${habit.label}”?`, body: "This can’t be undone. To stop tracking it but keep history, turn off Active instead.", confirmLabel: "Delete", destructive: true })))
+      return;
+    setBusy(true);
+    const res = await fetch(`/api/admin/habits/${habit.id}`, { method: "DELETE" });
+    setBusy(false);
+    if (!res.ok) return setError((await res.json().catch(() => ({}))).error || "Couldn’t delete.");
+    onDeleted(habit.id);
+    onClose();
+  }
+
   return (
-    <span
-      className={`inline-block w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin ${light ? "border-white" : "border-[var(--accent)]"}`}
-    />
+    <Sheet
+      title={habit ? "Edit habit" : "New habit"}
+      onClose={onClose}
+      footer={
+        <>
+          {habit && (
+            <button type="button" onClick={remove} disabled={busy} className={`${ghostBtn} text-[var(--warm)]`}>
+              Delete
+            </button>
+          )}
+          <button type="button" onClick={save} disabled={busy || !form.label.trim() || (!habit && !form.key.trim())} className={`${primaryBtn} flex-1`}>
+            {busy && <Spinner light />}
+            {habit ? "Save" : "Add habit"}
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Label">
+            <input
+              autoFocus={!habit}
+              value={form.label}
+              onChange={(e) => {
+                const label = e.target.value;
+                setForm((f) => ({
+                  ...f,
+                  label,
+                  // Suggest a key from the label for new habits until the key is edited by hand.
+                  key: habit || (f.key && f.key !== slug(f.label)) ? f.key : slug(label),
+                }));
+              }}
+              placeholder="e.g. Exercise"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Key" hint={habit ? "Keys can’t change." : "Lowercase id used by the bot and API."}>
+            <input value={form.key} disabled={!!habit} onChange={(e) => set("key", e.target.value)} placeholder="e.g. exercise" className={`${inputClass} font-mono`} />
+          </Field>
+        </div>
+        <Field label="Description">
+          <input value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Short description…" className={inputClass} />
+        </Field>
+        <Field label="Category">
+          <div className="flex flex-wrap gap-1.5">
+            {HABIT_CATEGORIES.map((c) => (
+              <button key={c} type="button" onClick={() => set("category", c)} className={chip(form.category === c)}>
+                {c}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="Value" hint={VALUE_HINT[form.valueType]}>
+          <Segmented value={form.valueType} onChange={(v) => set("valueType", v)} options={HABIT_VALUE_TYPES.map((v) => ({ value: v, label: v }))} />
+        </Field>
+        <div className="flex flex-col divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <span className="text-sm">
+              Active
+              <span className="block text-xs text-[var(--text-muted)]">Shown when logging habits</span>
+            </span>
+            <Switch checked={form.isActive} onChange={(v) => set("isActive", v)} label="Active" />
+          </div>
+          {habit && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="text-sm">
+                Public
+                <span className="block text-xs text-[var(--text-muted)]">Shown on /journal/habits</span>
+              </span>
+              <Switch checked={form.isPublic} onChange={(v) => set("isPublic", v)} label="Public" />
+            </div>
+          )}
+        </div>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </div>
+    </Sheet>
   );
 }
 
-const HABIT_CATEGORIES = ["work", "health", "relationships", "hobbies", "lifestyle"];
-const HABIT_VALUE_TYPES = ["binary", "scaled", "count"];
-
-const defaultForm = {
-  key: "",
-  label: "",
-  description: "",
-  category: "health",
-  valueType: "binary",
-  isActive: true,
-};
-
-type EditForm = {
-  label: string;
-  description: string;
-  category: string;
-  valueType: string;
-  isActive: boolean;
-  isPublic: boolean;
-};
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
 
 export default function HabitsSection() {
+  const { toast } = useFeedback();
   const [habits, setHabits] = useState<Habit[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
-  const [form, setForm] = useState(defaultForm);
-  const [editForm, setEditForm] = useState<EditForm>({
-    label: "",
-    description: "",
-    category: "health",
-    valueType: "binary",
-    isActive: true,
-    isPublic: false,
-  });
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [sheet, setSheet] = useState<{ habit?: Habit } | null>(null);
 
   async function fetchHabits() {
-    setFetching(true);
     const res = await fetch("/api/admin/habits");
     if (res.ok) setHabits(await res.json());
-    setFetching(false);
+    setLoaded(true);
   }
-
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
     fetchHabits();
   }, []);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-    const res = await fetch("/api/admin/habits", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    setLoading(false);
-    if (res.ok) {
-      setForm(defaultForm);
-      setShowAddModal(false);
-      fetchHabits();
-    } else {
-      const data = await res.json();
-      setError(data.error || "Failed to add habit.");
-    }
-  }
-
-  function openEdit(habit: Habit) {
-    setEditingHabit(habit);
-    setEditForm({
-      label: habit.label,
-      description: habit.description ?? "",
-      category: habit.category,
-      valueType: habit.valueType,
-      isActive: habit.isActive,
-      isPublic: habit.isPublic ?? false,
-    });
-    setError("");
-  }
-
-  async function handleEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingHabit) return;
-    setError("");
-    setLoading(true);
-    const res = await fetch(`/api/admin/habits/${editingHabit.id}`, {
+  async function togglePublic(h: Habit) {
+    const next = !h.isPublic;
+    setHabits((prev) => prev.map((x) => (x.id === h.id ? { ...x, isPublic: next } : x)));
+    const res = await fetch(`/api/admin/habits/${h.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(editForm),
-    });
-    setLoading(false);
-    if (res.ok) {
-      const updated: Habit = await res.json();
-      setHabits((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
-      setEditingHabit(null);
-    } else {
-      const data = await res.json();
-      setError(data.error || "Failed to update habit.");
-    }
-  }
-
-  async function handleDelete(id: number) {
-    if (!confirm("Delete this habit? This cannot be undone.")) return;
-    await fetch(`/api/admin/habits/${id}`, { method: "DELETE" });
-    setHabits((prev) => prev.filter((h) => h.id !== id));
-  }
-
-  async function handleTogglePublic(id: number, current: boolean) {
-    setHabits((prev) => prev.map((h) => h.id === id ? { ...h, isPublic: !current } : h));
-    const res = await fetch(`/api/admin/habits/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isPublic: !current }),
+      body: JSON.stringify({ isPublic: next }),
     });
     if (!res.ok) {
-      setHabits((prev) => prev.map((h) => h.id === id ? { ...h, isPublic: current } : h));
+      setHabits((prev) => prev.map((x) => (x.id === h.id ? { ...x, isPublic: !next } : x)));
+      toast("Couldn’t change visibility", { tone: "error" });
     }
   }
 
-  const filtered = search
-    ? habits.filter(
-        (h) =>
-          h.label.toLowerCase().includes(search.toLowerCase()) ||
-          h.key.toLowerCase().includes(search.toLowerCase()),
-      )
-    : habits;
-
-  const grouped = HABIT_VALUE_TYPES.map((vt) => ({
-    type: vt,
-    habits: filtered.filter((h) => h.valueType === vt),
-  })).filter((g) => g.habits.length > 0);
+  const q = search.trim().toLowerCase();
+  const filtered = q ? habits.filter((h) => h.label.toLowerCase().includes(q) || h.key.toLowerCase().includes(q)) : habits;
+  const groups = HABIT_VALUE_TYPES.map((vt) => ({ type: vt, habits: filtered.filter((h) => h.valueType === vt) })).filter((g) => g.habits.length);
 
   return (
-    <div className="flex flex-col gap-6">
-      <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2">
-            All Habits ({habits.length})
-            {fetching && <Spinner />}
-          </h2>
-          <div className="flex items-center gap-3">
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search…"
-              className={`${inputClass} max-w-[180px]`}
-            />
-            <button
-              onClick={() => { setForm(defaultForm); setError(""); setShowAddModal(true); }}
-              className={submitClass}
-            >
-              + Add habit
-            </button>
-          </div>
-        </div>
-
-        {filtered.length === 0 ? (
-          <p className="text-sm text-[var(--text-muted)]">No habits found.</p>
-        ) : (
-          <>
-            {/* Mobile card list */}
-            <div className="sm:hidden flex flex-col">
-              {grouped.map((group) => (
-                <div key={group.type}>
-                  <div className="py-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border)]">
-                    {group.type}
-                  </div>
-                  <div className="flex flex-col divide-y divide-[var(--border)]">
-                    {group.habits.map((h) => (
-                      <div key={h.id} className="py-3 cursor-pointer" onClick={() => openEdit(h)}>
-                        <div className="flex items-start justify-between gap-2 mb-1">
-                          <div className="min-w-0">
-                            <span className="font-medium text-sm text-[var(--text)]">{h.label}</span>
-                            <span className="ml-2 font-mono text-xs text-[var(--text-muted)]">{h.key}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${h.isActive ? "bg-[var(--success)]/10 text-[var(--success)]" : "bg-[var(--surface-alt)] text-[var(--text-muted)]"}`}>
-                              {h.isActive ? "active" : "inactive"}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)] mb-2">
-                          <span>{h.category}</span>
-                          {h.description && <span className="italic">{h.description}</span>}
-                        </div>
-                        <div className="flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => handleTogglePublic(h.id, h.isPublic ?? false)}
-                            className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${h.isPublic ? "bg-[var(--accent)]/10 text-[var(--accent)]" : "bg-[var(--surface-alt)] text-[var(--text-muted)]"}`}
-                          >
-                            {h.isPublic ? "public: on" : "public: off"}
-                          </button>
-                          <button onClick={() => handleDelete(h.id)} className="text-xs text-red-400 hover:text-red-600 transition-colors">Delete</button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title="Habits"
+        subtitle={loaded ? `${habits.filter((h) => h.isActive).length} active · ${habits.length} total` : undefined}
+        actions={
+          <button onClick={() => setSheet({})} className={`${primaryBtn} hidden md:inline-flex`}>
+            + Habit
+          </button>
+        }
+      />
+      <SearchField value={search} onChange={setSearch} placeholder="Search label or key…" />
+      {!loaded ? (
+        <Skeleton />
+      ) : groups.length === 0 ? (
+        <EmptyState title={q ? "No habits match." : "No habits yet."} />
+      ) : (
+        groups.map((g) => (
+          <section key={g.type} className="flex flex-col gap-2 mt-2">
+            <span className={`${labelClass} px-1`}>
+              {g.type} · {VALUE_HINT[g.type]}
+            </span>
+            <List>
+              {g.habits.map((h) => (
+                <ListRow
+                  key={h.id}
+                  onClick={() => setSheet({ habit: h })}
+                  title={
+                    <span className={h.isActive ? "" : "text-[var(--text-muted)]"}>
+                      {h.label}
+                      {!h.isActive && <span className="ml-2 text-[11px] font-normal">inactive</span>}
+                    </span>
+                  }
+                  meta={[h.category, h.key, h.description].filter(Boolean).join(" · ")}
+                  after={
+                    <span className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span className="hidden sm:inline">Public</span>
+                      <Switch checked={!!h.isPublic} onChange={() => togglePublic(h)} label={`Public: ${h.label}`} />
+                    </span>
+                  }
+                />
               ))}
-            </div>
-
-            {/* Desktop table */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]">
-                    <th className="pb-2 pr-4 font-medium">Key</th>
-                    <th className="pb-2 pr-4 font-medium">Label</th>
-                    <th className="pb-2 pr-4 font-medium">Description</th>
-                    <th className="pb-2 pr-4 font-medium">Category</th>
-                    <th className="pb-2 pr-4 font-medium">Active</th>
-                    <th className="pb-2 pr-4 font-medium">Public</th>
-                    <th className="pb-2 font-medium"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {grouped.map((group) => (
-                    <React.Fragment key={group.type}>
-                      <tr>
-                        <td colSpan={7} className="pt-4 pb-1">
-                          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">{group.type}</span>
-                        </td>
-                      </tr>
-                      {group.habits.map((h) => (
-                        <tr
-                          key={h.id}
-                          className="border-b border-[var(--border)] last:border-0 cursor-pointer hover:bg-[var(--surface-alt)] transition-colors"
-                          onClick={() => openEdit(h)}
-                        >
-                          <td className="py-2 pr-4 font-mono text-xs text-[var(--text-muted)]">{h.key}</td>
-                          <td className="py-2 pr-4 text-[var(--text)]">{h.label}</td>
-                          <td className="py-2 pr-4 text-[var(--text-muted)] max-w-xs">{h.description ?? "—"}</td>
-                          <td className="py-2 pr-4 text-[var(--text-muted)]">{h.category}</td>
-                          <td className="py-2 pr-4">
-                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${h.isActive ? "bg-[var(--success)]/10 text-[var(--success)]" : "bg-[var(--surface-alt)] text-[var(--text-muted)]"}`}>
-                              {h.isActive ? "yes" : "no"}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-4" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              onClick={() => handleTogglePublic(h.id, h.isPublic ?? false)}
-                              className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${h.isPublic ? "bg-[var(--accent)]/10 text-[var(--accent)]" : "bg-[var(--surface-alt)] text-[var(--text-muted)]"}`}
-                            >
-                              {h.isPublic ? "on" : "off"}
-                            </button>
-                          </td>
-                          <td className="py-2" onClick={(e) => e.stopPropagation()}>
-                            <button onClick={() => handleDelete(h.id)} className="text-xs text-red-400 hover:text-red-600 transition-colors">Delete</button>
-                          </td>
-                        </tr>
-                      ))}
-                    </React.Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* Edit Habit Modal */}
-      {editingHabit && (
-        <Modal title={`Edit: ${editingHabit.key}`} onClose={() => setEditingHabit(null)}>
-          <form onSubmit={handleEdit} className="flex flex-col gap-4 mt-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Label">
-                <input
-                  type="text"
-                  value={editForm.label}
-                  onChange={(e) => setEditForm({ ...editForm, label: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Category">
-                <select
-                  value={editForm.category}
-                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
-                  className={inputClass}
-                >
-                  {HABIT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </Field>
-              <Field label="Value Type">
-                <select
-                  value={editForm.valueType}
-                  onChange={(e) => setEditForm({ ...editForm, valueType: e.target.value })}
-                  className={inputClass}
-                >
-                  {HABIT_VALUE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </Field>
-            </div>
-            <Field label="Description (optional)">
-              <input
-                type="text"
-                value={editForm.description}
-                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                placeholder="Short description…"
-                className={inputClass}
-              />
-            </Field>
-            <div className="flex items-center gap-6">
-              <Field label="Active">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editForm.isActive}
-                    onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
-                    className="w-4 h-4 accent-[var(--accent)]"
-                  />
-                  <span className="text-sm text-[var(--text-muted)]">Active</span>
-                </label>
-              </Field>
-              <Field label="Public">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editForm.isPublic}
-                    onChange={(e) => setEditForm({ ...editForm, isPublic: e.target.checked })}
-                    className="w-4 h-4 accent-[var(--accent)]"
-                  />
-                  <span className="text-sm text-[var(--text-muted)]">Public</span>
-                </label>
-              </Field>
-            </div>
-            {error && <p className="text-sm text-red-500">{error}</p>}
-            <div className="flex gap-3 pt-2">
-              <button type="submit" disabled={loading} className={`${submitClass} inline-flex items-center gap-2`}>
-                {loading && <Spinner light />}
-                {loading ? "Saving…" : "Save changes"}
-              </button>
-              <button type="button" onClick={() => setEditingHabit(null)} className={cancelClass}>Cancel</button>
-            </div>
-          </form>
-        </Modal>
+            </List>
+          </section>
+        ))
       )}
-
-      {/* Add Habit Modal */}
-      {showAddModal && (
-        <Modal title="Add habit" onClose={() => setShowAddModal(false)}>
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Key (unique slug)">
-                <input
-                  type="text"
-                  value={form.key}
-                  onChange={(e) => setForm({ ...form, key: e.target.value })}
-                  required
-                  placeholder="e.g. exercise"
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Label">
-                <input
-                  type="text"
-                  value={form.label}
-                  onChange={(e) => setForm({ ...form, label: e.target.value })}
-                  required
-                  placeholder="e.g. Exercise"
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Category">
-                <select
-                  value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  className={inputClass}
-                >
-                  {HABIT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </Field>
-              <Field label="Value Type">
-                <select
-                  value={form.valueType}
-                  onChange={(e) => setForm({ ...form, valueType: e.target.value })}
-                  className={inputClass}
-                >
-                  {HABIT_VALUE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </Field>
-            </div>
-            <Field label="Description (optional)">
-              <input
-                type="text"
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-                placeholder="Short description…"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Active">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.isActive}
-                  onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span className="text-sm text-[var(--text-muted)]">This habit is active</span>
-              </label>
-            </Field>
-            {error && <p className="text-sm text-red-500">{error}</p>}
-            <div className="flex gap-3 pt-2">
-              <button type="submit" disabled={loading} className={`${submitClass} inline-flex items-center gap-2`}>
-                {loading && <Spinner light />}
-                {loading ? "Adding…" : "Add habit"}
-              </button>
-              <button type="button" onClick={() => setShowAddModal(false)} className={cancelClass}>Cancel</button>
-            </div>
-          </form>
-        </Modal>
+      <Fab onClick={() => setSheet({})} label="New habit" />
+      {sheet && (
+        <HabitSheet
+          habit={sheet.habit}
+          onClose={() => setSheet(null)}
+          onSaved={(h, isNew) => {
+            if (isNew) fetchHabits();
+            else setHabits((prev) => prev.map((x) => (x.id === h.id ? h : x)));
+            toast(isNew ? "Habit added" : "Saved");
+          }}
+          onDeleted={(id) => {
+            setHabits((prev) => prev.filter((x) => x.id !== id));
+            toast("Habit deleted");
+          }}
+        />
       )}
     </div>
   );
 }
-
-function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={onClose}>
-      <div
-        className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6 w-full max-w-lg shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="font-heading font-bold text-base text-[var(--text)] mb-2">{title}</h3>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-
-const submitClass =
-  "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200 disabled:opacity-50";
-
-const cancelClass =
-  "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200";

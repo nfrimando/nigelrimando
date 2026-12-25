@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LabelWithUsage } from "@/app/api/admin/labels/route";
 import type { PersonLabelSpan } from "@/app/api/admin/persons/[id]/labels/route";
 import type { LabelQueue } from "@/app/api/admin/interactions/label-queue/route";
@@ -16,16 +16,12 @@ import {
   spanCovers,
   type LabelCategory,
 } from "@/lib/people";
-import { Sheet, Spinner, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn, todayPH } from "./ui";
+import { Sheet, Spinner, chip, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn, todayPH, useFeedback } from "./ui";
 
 // ── Small pieces ────────────────────────────────────────────────────────────
 
-export const chip = (on: boolean) =>
-  `inline-flex items-center gap-1.5 min-h-9 px-3 rounded-full text-xs font-medium border transition-colors duration-200 ${
-    on
-      ? "bg-[var(--accent)] border-[var(--accent)] text-white"
-      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-  }`;
+/** Re-exported so older imports from people-ui keep working; the one definition lives in ui.tsx. */
+export { chip };
 
 export function LabelTags({ names, className = "" }: { names: string[]; className?: string }) {
   if (!names.length) return null;
@@ -125,11 +121,39 @@ export function GroupPicker({
   disabled?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
+  const [filter, setFilter] = useState("");
   const active = groups.filter((g) => g.isActive);
-  const tree = groupTree(active).filter((g) => !hidden?.has(g.id));
+  const all = groupTree(active).filter((g) => !hidden?.has(g.id));
+  const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const tree = useMemo(
+    () => (words.length ? all.filter((g) => words.every((w) => groupPath(active, g.id).toLowerCase().includes(w))) : all),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed from the filter text and groups
+    [filter, groups, hidden],
+  );
 
   return (
     <div className="flex flex-col gap-3">
+      {all.length > 10 && (
+        <input
+          type="search"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && tree[0] && !disabled) {
+              e.preventDefault();
+              onPick(tree[0].id);
+              setFilter("");
+            } else if (e.key === "Escape" && filter) {
+              e.stopPropagation();
+              setFilter("");
+            }
+          }}
+          placeholder="Filter groups… (Enter picks the first)"
+          aria-label="Filter groups"
+          className={inputClass}
+        />
+      )}
+      {words.length > 0 && tree.length === 0 && <p className="text-xs text-[var(--text-muted)]">No group matches “{filter.trim()}”.</p>}
       {LABEL_CATEGORIES.map((cat) => {
         const items = tree.filter((g) => g.category === cat);
         if (!items.length) return null;
@@ -268,6 +292,7 @@ export function PersonLabelSheet({
   onChanged?: (spans: PersonLabelSpan[]) => void;
 }) {
   const { labels, reload: reloadLabels } = useLabels();
+  const { confirm } = useFeedback();
   const [spans, setSpans] = useState<PersonLabelSpan[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -344,9 +369,15 @@ export function PersonLabelSheet({
     );
   }
 
-  function remove(id: number) {
+  async function remove(id: number) {
     if (id < 0) return; // still saving
-    if (!confirm("Remove this group from them entirely? Use this only if it was a mistake.")) return;
+    const ok = await confirm({
+      title: "Remove this group?",
+      body: "It is removed from them entirely, past interactions included. Use this only if it was a mistake; otherwise use “Left on…”.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!ok) return;
     setMenu(null);
     optimistic(
       (spans ?? []).filter((s) => s.id !== id),
@@ -591,6 +622,7 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
 
 export function ManageLabelsSheet({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
   const { labels, reload } = useLabels();
+  const { confirm } = useFeedback();
   const [adding, setAdding] = useState<{ parentId: number | null } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -650,7 +682,11 @@ export function ManageLabelsSheet({ onClose, onChanged }: { onClose: () => void;
                         groups={labels}
                         busy={busy}
                         onSave={async (patch) => (await call(`/api/admin/labels/${g.id}`, "PATCH", patch)) && setEditing(null)}
-                        onDelete={async () => confirm(`Delete "${g.name}"?`) && (await call(`/api/admin/labels/${g.id}`, "DELETE")) && setEditing(null)}
+                        onDelete={async () =>
+                          (await confirm({ title: `Delete “${g.name}”?`, confirmLabel: "Delete", destructive: true })) &&
+                          (await call(`/api/admin/labels/${g.id}`, "DELETE")) &&
+                          setEditing(null)
+                        }
                         onToggleActive={() => call(`/api/admin/labels/${g.id}`, "PATCH", { isActive: !g.isActive })}
                         onCancel={() => setEditing(null)}
                       />
@@ -810,6 +846,7 @@ export function BulkGroupSheet({
   onClose: () => void;
 }) {
   const [action, setAction] = useState<"add" | "remove">("add");
+  const { confirm } = useFeedback();
   const notHeld = new Set(groups.filter((g) => !heldByAny.has(g.id)).map((g) => g.id));
 
   return (
@@ -841,8 +878,16 @@ export function BulkGroupSheet({
             groups={groups}
             hidden={action === "remove" ? notHeld : undefined}
             allowCreate={action === "add"}
-            onPick={(id) => {
-              if (action === "remove" && !confirm(`Remove ${count} ${count === 1 ? "person" : "people"} from "${groupPath(groups, id)}"?`)) return;
+            onPick={async (id) => {
+              if (
+                action === "remove" &&
+                !(await confirm({
+                  title: `Remove ${count} ${count === 1 ? "person" : "people"} from “${groupPath(groups, id)}”?`,
+                  confirmLabel: "Remove",
+                  destructive: true,
+                }))
+              )
+                return;
               onApply(id, action, groups);
               onClose();
             }}

@@ -1,15 +1,27 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import type { JournalAnswerType, JournalQuestion } from "@/lib/schema";
-
-function Spinner({ light }: { light?: boolean }) {
-  return (
-    <span
-      className={`inline-block w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin ${light ? "border-white" : "border-[var(--accent)]"}`}
-    />
-  );
-}
+import {
+  Card,
+  EmptyState,
+  Fab,
+  Field,
+  PageHeader,
+  Segmented,
+  Sheet,
+  Skeleton,
+  Spinner,
+  Switch,
+  chip,
+  ghostBtn,
+  iconBtn,
+  inputClass,
+  primaryBtn,
+  secondaryBtn,
+  useFeedback,
+} from "./ui";
 
 const QUESTION_CATEGORIES = ["day", "work", "relationships", "self", "health"];
 
@@ -23,42 +35,167 @@ type FormState = {
   isDefaultOn: boolean;
   isActive: boolean;
 };
-
-const defaultForm: FormState = {
-  key: "",
-  prompt: "",
-  helpText: "",
-  category: "day",
-  answerType: "text",
-  isRequired: false,
-  isDefaultOn: true,
-  isActive: true,
-};
-
 type Flag = "isRequired" | "isDefaultOn" | "isActive";
 const FLAGS: { key: Flag; label: string; hint: string }[] = [
-  { key: "isRequired", label: "Required", hint: "Part of the minimum entry" },
+  { key: "isRequired", label: "Required", hint: "Part of the minimum “too tired” entry" },
   { key: "isDefaultOn", label: "On by default", hint: "Pre-selected each night" },
-  { key: "isActive", label: "Active", hint: "Off = retired, old answers kept" },
+  { key: "isActive", label: "Active", hint: "Off = retired; old answers are kept" },
 ];
 
-export default function JournalQuestionsSection() {
-  const [questions, setQuestions] = useState<JournalQuestion[]>([]);
-  const [fetching, setFetching] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editing, setEditing] = useState<JournalQuestion | null>(null);
-  const [form, setForm] = useState<FormState>(defaultForm);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 40);
 
-  async function fetchQuestions() {
-    setFetching(true);
-    const res = await fetch("/api/admin/journal-questions");
-    if (res.ok) setQuestions(await res.json());
-    setFetching(false);
+function QuestionSheet({ question, onClose, onSaved, onDeleted }: { question?: JournalQuestion; onClose: () => void; onSaved: (isNew: boolean) => void; onDeleted: () => void }) {
+  const { confirm } = useFeedback();
+  const [form, setForm] = useState<FormState>(
+    question
+      ? {
+          key: question.key,
+          prompt: question.prompt,
+          helpText: question.helpText ?? "",
+          category: question.category ?? "",
+          answerType: question.answerType,
+          isRequired: question.isRequired,
+          isDefaultOn: question.isDefaultOn,
+          isActive: question.isActive,
+        }
+      : { key: "", prompt: "", helpText: "", category: "day", answerType: "text", isRequired: false, isDefaultOn: true, isActive: true },
+  );
+  const [keyTouched, setKeyTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const { key, ...rest } = form;
+      const res = await fetch(question ? `/api/admin/journal-questions/${question.id}` : "/api/admin/journal-questions", {
+        method: question ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(question ? rest : { key, ...rest }),
+      });
+      if (!res.ok) return setError((await res.json().catch(() => ({}))).error || "Couldn’t save.");
+      onSaved(!question);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
   }
 
+  async function remove() {
+    if (!question) return;
+    if (!(await confirm({ title: "Delete this question?", body: `“${question.prompt}”. Answered questions can’t be deleted; turn off Active to retire them instead.`, confirmLabel: "Delete", destructive: true })))
+      return;
+    setBusy(true);
+    const res = await fetch(`/api/admin/journal-questions/${question.id}`, { method: "DELETE" });
+    setBusy(false);
+    if (!res.ok) return setError((await res.json().catch(() => ({}))).error || "Couldn’t delete.");
+    onDeleted();
+    onClose();
+  }
+
+  return (
+    <Sheet
+      title={question ? "Edit question" : "New question"}
+      onClose={onClose}
+      footer={
+        <>
+          {question && (
+            <button type="button" onClick={remove} disabled={busy} className={`${ghostBtn} text-[var(--warm)]`}>
+              Delete
+            </button>
+          )}
+          <button type="button" onClick={save} disabled={busy || !form.prompt.trim() || !form.key.trim()} className={`${primaryBtn} flex-1`}>
+            {busy && <Spinner light />}
+            {question ? "Save" : "Add question"}
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Prompt" hint={question ? "Rewording is safe: past answers keep the prompt they were written against." : undefined}>
+          <textarea
+            autoFocus={!question}
+            value={form.prompt}
+            onChange={(e) => {
+              const prompt = e.target.value;
+              setForm((f) => ({ ...f, prompt, key: question || keyTouched ? f.key : slug(prompt) }));
+            }}
+            rows={2}
+            placeholder="e.g. What made you laugh today?"
+            className={`${inputClass} resize-none py-3`}
+          />
+        </Field>
+        <Field label="Help text">
+          <input value={form.helpText} onChange={(e) => setForm({ ...form, helpText: e.target.value })} placeholder="A nudge shown under the question…" className={inputClass} />
+        </Field>
+        <Field label="Answer">
+          <Segmented
+            value={form.answerType}
+            onChange={(v) => setForm({ ...form, answerType: v })}
+            options={[
+              { value: "text", label: "Text" },
+              { value: "scale", label: "Scale 1–5" },
+            ]}
+          />
+        </Field>
+        <Field label="Category">
+          <div className="flex flex-wrap gap-1.5">
+            {QUESTION_CATEGORIES.map((c) => (
+              <button key={c} type="button" onClick={() => setForm({ ...form, category: form.category === c ? "" : c })} className={chip(form.category === c)}>
+                {c}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <div className="flex flex-col divide-y divide-[var(--border)] rounded-[16px] border border-[var(--border)]">
+          {FLAGS.map((f) => (
+            <div key={f.key} className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="text-sm">
+                {f.label}
+                <span className="block text-xs text-[var(--text-muted)]">{f.hint}</span>
+              </span>
+              <Switch checked={form[f.key]} onChange={(v) => setForm({ ...form, [f.key]: v })} label={f.label} />
+            </div>
+          ))}
+        </div>
+        <Field label="Key" hint={question ? "Keys can’t change." : "Unique id; filled from the prompt."}>
+          <input
+            value={form.key}
+            disabled={!!question}
+            onChange={(e) => {
+              setKeyTouched(true);
+              setForm({ ...form, key: e.target.value });
+            }}
+            placeholder="e.g. laughed"
+            className={`${inputClass} font-mono`}
+          />
+        </Field>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </div>
+    </Sheet>
+  );
+}
+
+export default function JournalQuestionsSection() {
+  const { toast } = useFeedback();
+  const [questions, setQuestions] = useState<JournalQuestion[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [sheet, setSheet] = useState<{ question?: JournalQuestion } | null>(null);
+
+  async function fetchQuestions() {
+    const res = await fetch("/api/admin/journal-questions");
+    if (res.ok) setQuestions(await res.json());
+    setLoaded(true);
+  }
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
     fetchQuestions();
   }, []);
 
@@ -70,305 +207,100 @@ export default function JournalQuestionsSection() {
     });
   }
 
-  async function handleToggle(q: JournalQuestion, flag: Flag) {
+  async function toggle(q: JournalQuestion, flag: Flag) {
     setQuestions((prev) => prev.map((x) => (x.id === q.id ? { ...x, [flag]: !q[flag] } : x)));
     const res = await patch(q.id, { [flag]: !q[flag] });
-    if (!res.ok) fetchQuestions();
+    if (!res.ok) {
+      toast("Couldn’t change that", { tone: "error" });
+      fetchQuestions();
+    }
   }
 
-  // Swap sort order with the neighbour above/below.
-  async function handleMove(index: number, dir: -1 | 1) {
+  // Swap with the neighbour above/below, then renumber everything so duplicate sort orders can't stall a move.
+  async function move(index: number, dir: -1 | 1) {
     const a = questions[index];
     const b = questions[index + dir];
     if (!a || !b) return;
     const next = [...questions];
     next[index] = b;
     next[index + dir] = a;
-    // Re-number everything so duplicate sort orders can't stall a move.
     const renumbered = next.map((q, i) => ({ ...q, sortOrder: i + 1 }));
     setQuestions(renumbered);
     const changed = renumbered.filter((q) => questions.find((o) => o.id === q.id)?.sortOrder !== q.sortOrder);
     await Promise.all(changed.map((q) => patch(q.id, { sortOrder: q.sortOrder })));
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-    const res = await fetch("/api/admin/journal-questions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    });
-    setLoading(false);
-    if (res.ok) {
-      setShowAddModal(false);
-      fetchQuestions();
-    } else {
-      const data = await res.json();
-      setError(data.error || "Failed to add question.");
-    }
-  }
-
-  function openEdit(q: JournalQuestion) {
-    setEditing(q);
-    setError("");
-    setForm({
-      key: q.key,
-      prompt: q.prompt,
-      helpText: q.helpText ?? "",
-      category: q.category ?? "",
-      answerType: q.answerType,
-      isRequired: q.isRequired,
-      isDefaultOn: q.isDefaultOn,
-      isActive: q.isActive,
-    });
-  }
-
-  async function handleEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editing) return;
-    setError("");
-    setLoading(true);
-    const { key: _, ...body } = form;
-    const res = await patch(editing.id, body);
-    setLoading(false);
-    if (res.ok) {
-      setEditing(null);
-      fetchQuestions();
-    } else {
-      const data = await res.json();
-      setError(data.error || "Failed to save.");
-    }
-  }
-
-  async function handleDelete(q: JournalQuestion) {
-    if (!confirm(`Delete "${q.prompt}"?`)) return;
-    const res = await fetch(`/api/admin/journal-questions/${q.id}`, { method: "DELETE" });
-    if (res.ok) {
-      fetchQuestions();
-    } else {
-      const data = await res.json();
-      alert(data.error || "Failed to delete.");
-    }
-  }
-
-  function renderForm(onSubmit: (e: React.FormEvent) => void, isEdit: boolean) {
-    return (
-      <form onSubmit={onSubmit} className="flex flex-col gap-4 mt-2">
-        <Field label="Prompt">
-          <textarea
-            value={form.prompt}
-            onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-            required
-            rows={2}
-            placeholder="e.g. What made you laugh today?"
-            className={`${inputClass} resize-none`}
-          />
-        </Field>
-        {isEdit && (
-          <p className="text-xs text-[var(--text-muted)] -mt-2">
-            Rewording is safe — past answers keep the prompt they were written against.
-          </p>
-        )}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Field label="Key (unique slug)">
-            <input
-              type="text"
-              value={form.key}
-              onChange={(e) => setForm({ ...form, key: e.target.value })}
-              required
-              disabled={isEdit}
-              placeholder="e.g. laughed"
-              className={`${inputClass} disabled:opacity-50`}
-            />
-          </Field>
-          <Field label="Category">
-            <select
-              value={form.category}
-              onChange={(e) => setForm({ ...form, category: e.target.value })}
-              className={inputClass}
-            >
-              <option value="">—</option>
-              {QUESTION_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </Field>
-          <Field label="Answer type">
-            <select
-              value={form.answerType}
-              onChange={(e) => setForm({ ...form, answerType: e.target.value as JournalAnswerType })}
-              className={inputClass}
-            >
-              <option value="text">text</option>
-              <option value="scale">scale (1–5)</option>
-            </select>
-          </Field>
-        </div>
-        <Field label="Help text (optional)">
-          <input
-            type="text"
-            value={form.helpText}
-            onChange={(e) => setForm({ ...form, helpText: e.target.value })}
-            placeholder="A nudge shown under the question…"
-            className={inputClass}
-          />
-        </Field>
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
-          {FLAGS.map((f) => (
-            <label key={f.key} className="flex items-center gap-2 cursor-pointer" title={f.hint}>
-              <input
-                type="checkbox"
-                checked={form[f.key]}
-                onChange={(e) => setForm({ ...form, [f.key]: e.target.checked })}
-                className="w-4 h-4 accent-[var(--accent)]"
-              />
-              <span className="text-sm text-[var(--text-muted)]">{f.label}</span>
-            </label>
-          ))}
-        </div>
-        {error && <p className="text-sm text-red-500">{error}</p>}
-        <div className="flex gap-3 pt-2">
-          <button type="submit" disabled={loading} className={`${submitClass} inline-flex items-center gap-2`}>
-            {loading && <Spinner light />}
-            {loading ? "Saving…" : isEdit ? "Save changes" : "Add question"}
-          </button>
-          <button
-            type="button"
-            onClick={() => (isEdit ? setEditing(null) : setShowAddModal(false))}
-            className={cancelClass}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
-    );
-  }
-
   return (
-    <div className="flex flex-col gap-6">
-      <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-1">
-          <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2">
-            Journal Questions ({questions.length})
-            {fetching && <Spinner />}
-          </h2>
-          <div className="flex items-center gap-3">
-            <a href="/admin/journal" className={cancelClass}>Open journal</a>
-            <button
-              onClick={() => { setForm(defaultForm); setError(""); setShowAddModal(true); }}
-              className={submitClass}
-            >
-              + Add question
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title="Journal questions"
+        subtitle={loaded ? `${questions.filter((q) => q.isActive).length} active · asked in this order (required first)` : undefined}
+        actions={
+          <>
+            <Link href="/admin/journal" className={`${secondaryBtn} hidden sm:inline-flex`}>
+              Open journal
+            </Link>
+            <button onClick={() => setSheet({})} className={`${primaryBtn} hidden md:inline-flex`}>
+              + Question
             </button>
-          </div>
-        </div>
-        <p className="text-xs text-[var(--text-muted)] mb-4">
-          Asked in this order each night (required ones first). Tap a flag to toggle it.
-        </p>
-
-        {questions.length === 0 ? (
-          <p className="text-sm text-[var(--text-muted)]">No questions yet.</p>
-        ) : (
-          <div className="flex flex-col divide-y divide-[var(--border)]">
-            {questions.map((q, i) => (
-              <div key={q.id} className={`py-3 flex items-start gap-3 ${q.isActive ? "" : "opacity-50"}`}>
-                <div className="flex flex-col shrink-0 -my-1">
-                  <button
-                    onClick={() => handleMove(i, -1)}
-                    disabled={i === 0}
-                    className="text-xs px-1 text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-20"
-                    aria-label="Move up"
-                  >
-                    ▲
-                  </button>
-                  <button
-                    onClick={() => handleMove(i, 1)}
-                    disabled={i === questions.length - 1}
-                    className="text-xs px-1 text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-20"
-                    aria-label="Move down"
-                  >
-                    ▼
-                  </button>
-                </div>
-                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => openEdit(q)}>
-                  <p className="text-sm text-[var(--text)]">{q.prompt}</p>
-                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)] mt-0.5">
-                    <span className="font-mono">{q.key}</span>
-                    {q.category && <span>{q.category}</span>}
-                    <span>{q.answerType === "scale" ? "scale 1–5" : "text"}</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 mt-2" onClick={(e) => e.stopPropagation()}>
-                    {FLAGS.map((f) => (
-                      <button
-                        key={f.key}
-                        onClick={() => handleToggle(q, f.key)}
-                        title={f.hint}
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium transition-colors ${
-                          q[f.key]
-                            ? "bg-[var(--accent)]/10 text-[var(--accent)]"
-                            : "bg-[var(--surface-alt)] text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {f.label.toLowerCase()}: {q[f.key] ? "on" : "off"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <button
-                  onClick={() => handleDelete(q)}
-                  className="text-xs text-red-400 hover:text-red-600 transition-colors shrink-0"
-                >
-                  Delete
+          </>
+        }
+      />
+      {!loaded ? (
+        <Skeleton />
+      ) : questions.length === 0 ? (
+        <EmptyState title="No questions yet." action={<button onClick={() => setSheet({})} className={primaryBtn}>+ Question</button>} />
+      ) : (
+        <div className="flex flex-col gap-2">
+          {questions.map((q, i) => (
+            <Card key={q.id} as="div" className={`flex items-stretch ${q.isActive ? "" : "opacity-60"}`}>
+              <div className="flex flex-col justify-center border-r border-[var(--border)] py-1">
+                <button onClick={() => move(i, -1)} disabled={i === 0} className={iconBtn} aria-label="Move up">
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+                    <path d="m3.5 8.5 3.5-3.5 3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                <button onClick={() => move(i, 1)} disabled={i === questions.length - 1} className={iconBtn} aria-label="Move down">
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+                    <path d="m3.5 5.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </button>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {editing && (
-        <Modal title={`Edit: ${editing.key}`} onClose={() => setEditing(null)}>
-          {renderForm(handleEdit, true)}
-        </Modal>
+              <div className="flex-1 min-w-0 px-4 py-3 flex flex-col gap-2">
+                <button type="button" onClick={() => setSheet({ question: q })} className="text-left">
+                  <span className="block text-[15px] text-[var(--text)] leading-snug">{q.prompt}</span>
+                  <span className="block text-xs text-[var(--text-muted)] mt-1">
+                    <span className="font-mono">{q.key}</span>
+                    {q.category && ` · ${q.category}`} · {q.answerType === "scale" ? "scale 1–5" : "text"}
+                  </span>
+                </button>
+                <div className="flex flex-wrap gap-1.5">
+                  {FLAGS.map((f) => (
+                    <button key={f.key} onClick={() => toggle(q, f.key)} title={f.hint} className={`${chip(q[f.key])} min-h-8`} aria-pressed={q[f.key]}>
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
-
-      {showAddModal && (
-        <Modal title="Add question" onClose={() => setShowAddModal(false)}>
-          {renderForm(handleSubmit, false)}
-        </Modal>
+      <Fab onClick={() => setSheet({})} label="New question" />
+      {sheet && (
+        <QuestionSheet
+          question={sheet.question}
+          onClose={() => setSheet(null)}
+          onSaved={(isNew) => {
+            fetchQuestions();
+            toast(isNew ? "Question added" : "Saved");
+          }}
+          onDeleted={() => {
+            fetchQuestions();
+            toast("Question deleted");
+          }}
+        />
       )}
     </div>
   );
 }
-
-function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30" onClick={onClose}>
-      <div
-        className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6 w-full max-w-lg shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="font-heading font-bold text-base text-[var(--text)] mb-2">{title}</h3>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-
-const submitClass =
-  "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200 disabled:opacity-50";
-
-const cancelClass =
-  "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200";

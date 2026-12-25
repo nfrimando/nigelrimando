@@ -12,6 +12,8 @@ import {
   YAxis,
 } from "recharts";
 import type { Expense } from "@/lib/schema";
+import { Card, Segmented, Spinner, inputClass, useFeedback } from "@/app/admin/ui";
+import { ExpenseSheet } from "@/app/admin/ExpensesSection";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -85,69 +87,6 @@ function periodToDateRange(period: string, gran: Granularity): { from: string; t
 
 // ── Small components ──────────────────────────────────────────────────────────
 
-function Spinner({ light }: { light?: boolean }) {
-  return (
-    <span
-      className={`inline-block w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin ${
-        light ? "border-white" : "border-[var(--accent)]"
-      }`}
-    />
-  );
-}
-
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30"
-      onClick={onClose}
-    >
-      <div
-        className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-6 w-full max-w-lg shadow-lg max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="font-heading font-bold text-base text-[var(--text)] mb-4">{title}</h3>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-const submitClass =
-  "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200 disabled:opacity-50";
-const cancelClass =
-  "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200";
-
-type FormState = {
-  date: string;
-  category: string;
-  subcategory: string;
-  item: string;
-  amount: string;
-  shop: string;
-  notes: string;
-};
-
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function ExpensesAnalysis() {
@@ -170,16 +109,7 @@ export default function ExpensesAnalysis() {
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
-  const [editForm, setEditForm] = useState<FormState>({
-    date: "", category: "", subcategory: "", item: "", amount: "", shop: "", notes: "",
-  });
-  const [editError, setEditError] = useState("");
-  const [editLoading, setEditLoading] = useState(false);
-
-  const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
-  const [subcategorySuggestions, setSubcategorySuggestions] = useState<string[]>([]);
-  const [itemSuggestions, setItemSuggestions] = useState<string[]>([]);
-  const [shopSuggestions, setShopSuggestions] = useState<string[]>([]);
+  const { confirm, toast } = useFeedback();
 
   // Fetch aggregated pivot data
   const fetchChartData = useCallback(async () => {
@@ -224,19 +154,6 @@ export default function ExpensesAnalysis() {
       .finally(() => setLoadingDetail(false));
   }, [selectedPeriod, selectedCategory, granularity]);
 
-  // Fetch meta for edit modal suggestions
-  useEffect(() => {
-    fetch("/api/admin/expenses/meta")
-      .then((r) => r.json())
-      .then((m) => {
-        setCategorySuggestions(m.categories ?? []);
-        setSubcategorySuggestions(m.subcategories ?? []);
-        setItemSuggestions(m.items ?? []);
-        setShopSuggestions(m.shops ?? []);
-      })
-      .catch(() => {});
-  }, []);
-
   // Transform data for 100% stack mode
   const displayChartData = stackMode
     ? chartData.map((row) => {
@@ -273,65 +190,32 @@ export default function ExpensesAnalysis() {
     }
   }
 
-  function openEdit(exp: Expense) {
-    setEditingExpense(exp);
-    setEditForm({
-      date: exp.date,
-      category: exp.category,
-      subcategory: exp.subcategory ?? "",
-      item: exp.item,
-      amount: String(exp.amount),
-      shop: exp.shop ?? "",
-      notes: exp.notes ?? "",
-    });
-    setEditError("");
-  }
-
-  async function handleSaveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingExpense) return;
-    setEditLoading(true);
-    setEditError("");
-    try {
-      const res = await fetch(`/api/admin/expenses/${editingExpense.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date: editForm.date,
-          category: editForm.category,
-          subcategory: editForm.subcategory || null,
-          item: editForm.item,
-          amount: Number(editForm.amount),
-          shop: editForm.shop || null,
-          notes: editForm.notes || null,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        setEditError(err.error ?? "Save failed");
-        return;
-      }
-      setEditingExpense(null);
-      fetchChartData();
-      if (selectedPeriod) {
-        const range = periodToDateRange(selectedPeriod, granularity);
-        const params = new URLSearchParams({ from: range.from, to: range.to, limit: "500" });
-        if (selectedCategory) params.set("category", selectedCategory);
-        const r = await fetch(`/api/admin/expenses?${params}`);
-        const json = await r.json();
-        setDetailItems(json.data ?? []);
-      }
-    } finally {
-      setEditLoading(false);
-    }
+  /** Re-reads the open drill-down after an edit (an edit can move a row out of the period/category). */
+  async function refreshDetail() {
+    if (!selectedPeriod) return;
+    const range = periodToDateRange(selectedPeriod, granularity);
+    const params = new URLSearchParams({ from: range.from, to: range.to, limit: "500" });
+    if (selectedCategory) params.set("category", selectedCategory);
+    const r = await fetch(`/api/admin/expenses?${params}`);
+    if (r.ok) setDetailItems((await r.json()).data ?? []);
   }
 
   async function handleDelete(exp: Expense) {
-    if (!window.confirm(`Delete "${exp.item}" (${php(exp.amount)})? This cannot be undone.`)) return;
+    const ok = await confirm({
+      title: `Delete “${exp.item}”?`,
+      body: `${php(exp.amount)} on ${exp.date}. This can’t be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/expenses/${exp.id}`, { method: "DELETE" });
-    if (!res.ok) { alert("Delete failed"); return; }
+    if (!res.ok) {
+      toast("Delete failed", { tone: "error" });
+      return;
+    }
     setDetailItems((prev) => prev.filter((e) => e.id !== exp.id));
     fetchChartData();
+    toast("Expense deleted");
   }
 
   function yAxisFormatter(v: number) {
@@ -361,52 +245,37 @@ export default function ExpensesAnalysis() {
   return (
     <div className="flex flex-col gap-6">
       {/* Row 1: Filters */}
-      <div className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5 flex flex-wrap items-end gap-4">
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">From</label>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className={inputClass}
+      <Card className="p-4 sm:p-5 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-3 sm:gap-4">
+        <label className="flex flex-col gap-1.5 min-w-0">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-[0.08em]">From</span>
+          <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1.5 min-w-0">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-[0.08em]">To</span>
+          <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputClass} />
+        </label>
+        <div className="col-span-2 sm:col-span-1 flex flex-col gap-1.5 sm:w-64">
+          <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-[0.08em] flex items-center gap-2">
+            Granularity {loadingChart && <Spinner />}
+          </span>
+          <Segmented
+            value={granularity}
+            onChange={(g) => {
+              setGranularity(g);
+              setSelectedPeriod(null);
+              setSelectedCategory(null);
+            }}
+            options={[
+              { value: "month", label: "Month" },
+              { value: "week", label: "Week" },
+              { value: "day", label: "Day" },
+            ]}
           />
         </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">To</label>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">Granularity</label>
-          <div className="flex gap-1">
-            {(["month", "week", "day"] as Granularity[]).map((g) => (
-              <button
-                key={g}
-                onClick={() => {
-                  setGranularity(g);
-                  setSelectedPeriod(null);
-                  setSelectedCategory(null);
-                }}
-                className={`px-3 py-2 rounded-[14px] text-sm font-medium transition-colors ${
-                  granularity === g
-                    ? "bg-[var(--accent)] text-white"
-                    : "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {g.charAt(0).toUpperCase() + g.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-        {loadingChart && <Spinner />}
-      </div>
+      </Card>
 
       {/* Row 2: Bar Chart */}
-      <div className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-5">
+      <div className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] shadow-[0_1px_2px_rgba(23,26,31,0.04)] p-4 sm:p-5">
         <div className="flex items-center justify-between mb-4">
           <p className="text-sm font-medium text-[var(--text-muted)]">Expenses by Category</p>
           <button
@@ -649,7 +518,7 @@ export default function ExpensesAnalysis() {
                             </span>
                             <div className="flex gap-1">
                               <button
-                                onClick={() => openEdit(exp)}
+                                onClick={() => setEditingExpense(exp)}
                                 className="text-[10px] px-2 py-0.5 rounded-[6px] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
                               >
                                 Edit
@@ -673,109 +542,22 @@ export default function ExpensesAnalysis() {
         </div>
       </div>
 
-      {/* Edit Modal */}
       {editingExpense && (
-        <Modal title="Edit Expense" onClose={() => setEditingExpense(null)}>
-          <form onSubmit={handleSaveEdit} className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Date">
-                <input
-                  type="date"
-                  value={editForm.date}
-                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Amount (₱)">
-                <input
-                  type="number"
-                  step="0.01"
-                  value={editForm.amount}
-                  onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Category">
-                <input
-                  type="text"
-                  list="ea-cats"
-                  value={editForm.category}
-                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-                <datalist id="ea-cats">
-                  {categorySuggestions.map((c) => <option key={c} value={c} />)}
-                </datalist>
-              </Field>
-              <Field label="Subcategory">
-                <input
-                  type="text"
-                  list="ea-subcats"
-                  value={editForm.subcategory}
-                  onChange={(e) => setEditForm({ ...editForm, subcategory: e.target.value })}
-                  className={inputClass}
-                />
-                <datalist id="ea-subcats">
-                  {subcategorySuggestions.map((c) => <option key={c} value={c} />)}
-                </datalist>
-              </Field>
-              <Field label="Item">
-                <input
-                  type="text"
-                  list="ea-items"
-                  value={editForm.item}
-                  onChange={(e) => setEditForm({ ...editForm, item: e.target.value })}
-                  required
-                  className={inputClass}
-                />
-                <datalist id="ea-items">
-                  {itemSuggestions.map((c) => <option key={c} value={c} />)}
-                </datalist>
-              </Field>
-              <Field label="Shop">
-                <input
-                  type="text"
-                  list="ea-shops"
-                  value={editForm.shop}
-                  onChange={(e) => setEditForm({ ...editForm, shop: e.target.value })}
-                  className={inputClass}
-                />
-                <datalist id="ea-shops">
-                  {shopSuggestions.map((c) => <option key={c} value={c} />)}
-                </datalist>
-              </Field>
-            </div>
-            <Field label="Notes">
-              <textarea
-                value={editForm.notes}
-                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                rows={2}
-                className={`${inputClass} resize-y`}
-              />
-            </Field>
-            {editError && <p className="text-sm text-red-500">{editError}</p>}
-            <div className="flex gap-3 pt-1">
-              <button
-                type="submit"
-                disabled={editLoading}
-                className={`${submitClass} inline-flex items-center gap-2`}
-              >
-                {editLoading && <Spinner light />}
-                {editLoading ? "Saving…" : "Save"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingExpense(null)}
-                className={cancelClass}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </Modal>
+        <ExpenseSheet
+          expense={editingExpense}
+          onClose={() => setEditingExpense(null)}
+          onSaved={() => {
+            setEditingExpense(null);
+            fetchChartData();
+            refreshDetail();
+            toast("Expense saved");
+          }}
+          onDeleted={(row) => {
+            setEditingExpense(null);
+            setDetailItems((prev) => prev.filter((e) => e.id !== row.id));
+            fetchChartData();
+          }}
+        />
       )}
     </div>
   );

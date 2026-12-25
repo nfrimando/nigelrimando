@@ -3,23 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { JournalAnswer, JournalQuestion } from "@/lib/schema";
+import AdminFrame from "@/app/admin/AdminFrame";
+import { Spinner, iconBtn, inputClass, primaryBtn, secondaryBtn } from "@/app/admin/ui";
 
-function Spinner({ light }: { light?: boolean }) {
-  return (
-    <span
-      className={`inline-block w-3.5 h-3.5 rounded-full border-2 border-t-transparent animate-spin ${light ? "border-white" : "border-[var(--accent)]"}`}
-    />
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-const submitClass =
-  "bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200 disabled:opacity-50";
-const cancelClass =
-  "bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] text-sm font-medium py-2 px-5 rounded-[14px] transition-colors duration-200";
+// Shared admin styles; the local names are kept so the rest of this file reads as before.
+const submitClass = primaryBtn;
+const cancelClass = secondaryBtn;
 const pillClass =
-  "text-xs px-3 py-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors";
+  "inline-flex items-center text-xs px-3 py-1 rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STRIP_DAYS = 14;
@@ -391,52 +382,41 @@ export default function JournalShell() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg)]">
-      <header className="border-b border-[var(--border)] bg-[var(--surface)]">
-        <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="font-heading font-bold text-lg text-[var(--text)]">Journal</h1>
-            <a href="/admin" className={pillClass}>
-              ← Admin
-            </a>
-          </div>
-          {fetching && <Spinner />}
-        </div>
-      </header>
-
-      <main className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+    <AdminFrame at="Journal" width="reading">
+      <div className="flex flex-col gap-6">
         {/* Date navigation */}
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
-                {date === today ? "Tonight" : day}
+              <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)] flex items-center gap-2">
+                Journal · {date === today ? "Tonight" : day}
+                {fetching && <Spinner />}
               </p>
-              <h2 className="font-heading font-bold text-2xl tracking-tight text-[var(--text)]">{long}</h2>
+              <h1 className="font-heading font-bold text-2xl tracking-tight text-[var(--text)]">{long}</h1>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 onClick={() => goToDate(addDays(date, -1))}
-                className={`${pillClass} px-2.5 py-1.5`}
+                className={iconBtn}
                 aria-label="Previous day"
               >
-                ←
+                ‹
               </button>
               <input
                 type="date"
                 value={date}
                 max={today}
                 onChange={(e) => e.target.value && goToDate(e.target.value)}
-                className="w-9 sm:w-auto px-2 py-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-alt)] text-[var(--text-muted)] text-xs"
+                className="w-10 sm:w-auto h-10 px-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] !text-xs"
                 aria-label="Pick a date"
               />
               <button
                 onClick={() => goToDate(addDays(date, 1))}
                 disabled={date >= today}
-                className={`${pillClass} px-2.5 py-1.5 disabled:opacity-30`}
+                className={iconBtn}
                 aria-label="Next day"
               >
-                →
+                ›
               </button>
             </div>
           </div>
@@ -813,7 +793,7 @@ export default function JournalShell() {
             </div>
           </section>
         )}
-      </main>
-    </div>
+      </div>
+    </AdminFrame>
   );
 }

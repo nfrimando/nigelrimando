@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PadelMatchType } from "@/lib/schema";
 import {
@@ -15,13 +14,17 @@ import {
 } from "@/lib/padel-core";
 import type { DayDefaults, PadelDayDetail, PickerPerson } from "@/lib/padel";
 import {
+  Combobox,
+  EditorHeader,
   SaveStatus,
   Sheet,
+  Spinner,
   formatDay,
   inputClass,
   labelClass,
   primaryBtn,
   secondaryBtn,
+  useFeedback,
 } from "@/app/admin/ui";
 
 type Slot = "partnerId" | "opponentLeft" | "opponentRight";
@@ -44,6 +47,7 @@ function isComplete(l: DraftLineup): l is Lineup {
 
 export default function PadelDayEditor({ initial }: { initial: PadelDayDetail }) {
   const router = useRouter();
+  const { confirm } = useFeedback();
   const [detail, setDetail] = useState(initial);
   const [defaults, setDefaults] = useState<DayDefaults>(initial.defaults);
   const [pending, setPending] = useState(0);
@@ -103,7 +107,13 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
   }
 
   async function deleteSet(set: PadelRow, isLast: boolean) {
-    if (!confirm(isLast ? "Delete this set? It's the only set, so the match goes too." : "Delete this set?")) return;
+    const ok = await confirm({
+      title: "Delete this set?",
+      body: isLast ? "It’s the only set, so the match goes too." : undefined,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!ok) return;
     if (await call(`/api/admin/padel-sets/${set.id}`, { method: "DELETE" })) await refresh();
   }
 
@@ -125,7 +135,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
   }
 
   async function deleteMatch(matchId: number) {
-    if (!confirm("Delete this match and all its sets?")) return;
+    if (!(await confirm({ title: "Delete this match?", body: "All of its sets go too.", confirmLabel: "Delete match", destructive: true }))) return;
     if (await call(`/api/admin/padel/matches/${matchId}`, { method: "DELETE" })) await refresh();
   }
 
@@ -150,7 +160,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     setEditingDay(false);
     if (!to || to === date) return;
     if (allSets.length > 0) {
-      if (!confirm(`Move all ${allSets.length} sets to ${formatDay(to, true)}?`)) return;
+      if (!(await confirm({ title: `Move all ${allSets.length} sets to ${formatDay(to, true)}?`, confirmLabel: "Move" }))) return;
       if (!(await call(`/api/admin/padel/days/${date}`, { method: "PATCH", body: JSON.stringify({ to }) }))) return;
     }
     router.replace(`/admin/padel/${to}`);
@@ -187,13 +197,8 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-5 sm:py-8 flex flex-col gap-2.5 pb-32">
-        <div className="flex items-center justify-between gap-3">
-          <Link href="/admin?tab=Padel" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] whitespace-nowrap">
-            ← Padel days
-          </Link>
-          <SaveStatus pending={pending} failed={failed} />
-        </div>
+      <EditorHeader back="/admin?tab=Padel" backLabel="Padel" title="Log a day" right={<SaveStatus pending={pending} failed={failed} />} />
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col gap-2.5 pb-32">
 
         {/* Day header: one summary line, tap to edit */}
         <section className={cardClass}>
@@ -831,16 +836,14 @@ function PlayerPicker({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const list = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return people
-      .filter((p) => !exclude.includes(p.id))
-      .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.nickname ?? "").toLowerCase().includes(q))
-      .sort(
-        (x, y) =>
-          (y.lastDate ?? "").localeCompare(x.lastDate ?? "") || y.sets - x.sets || x.name.localeCompare(y.name),
-      );
-  }, [people, exclude, query]);
+  // Most recent co-players first; the same order is used before and while typing.
+  const list = useMemo(
+    () =>
+      people
+        .filter((p) => !exclude.includes(p.id))
+        .sort((x, y) => (y.lastDate ?? "").localeCompare(x.lastDate ?? "") || y.sets - x.sets || x.name.localeCompare(y.name)),
+    [people, exclude],
+  );
 
   async function create() {
     if (!creating?.name.trim()) return;
@@ -861,9 +864,26 @@ function PlayerPicker({
   }
 
   return (
-    <Sheet title={title} onClose={onClose}>
+    <Sheet
+      title={creating ? "New person" : title}
+      onClose={onClose}
+      footer={
+        creating ? (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setCreating(null)} className={secondaryBtn}>
+              Back
+            </button>
+            <button type="submit" form="padel-new-person" disabled={saving || !creating.name.trim()} className={`${primaryBtn} flex-1`}>
+              {saving && <Spinner light />}
+              Add &amp; pick
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
       {creating ? (
         <form
+          id="padel-new-person"
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
@@ -889,61 +909,50 @@ function PlayerPicker({
             />
           </label>
           {error && <p className="text-xs text-red-500">{error}</p>}
-          <div className="flex gap-2">
-            <button type="submit" disabled={saving} className={primaryBtn}>
-              Add &amp; pick
-            </button>
-            <button type="button" onClick={() => setCreating(null)} className={secondaryBtn}>
-              Back
-            </button>
-          </div>
         </form>
       ) : (
-        <div className="flex flex-col gap-3">
-          <input
-            type="search"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+        <div className="flex flex-col gap-2">
+          <Combobox
+            items={list}
+            suggestions={list}
+            max={60}
+            itemKey={(p) => p.id}
+            itemText={(p) => `${p.name} ${p.nickname ?? ""}`}
+            onQueryChange={setQuery}
+            renderItem={(p) => (
+              <span className="px-2.5 py-2.5 flex items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block text-sm text-[var(--text)] truncate">
+                    {p.nickname || p.name}
+                    {p.nickname && <span className="text-[var(--text-muted)]"> · {p.name}</span>}
+                  </span>
+                  <span className="block text-xs text-[var(--text-muted)]">
+                    {inMatch.includes(p.id)
+                      ? "In this match: picking swaps places"
+                      : p.partnerSets > 0
+                        ? `${p.partnerSets} ${p.partnerSets === 1 ? "set" : "sets"} together · ${p.sets} total`
+                        : p.sets > 0
+                          ? `${p.sets} ${p.sets === 1 ? "set" : "sets"}, all as opponent`
+                          : "Hasn't played yet"}
+                  </span>
+                </span>
+                <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">{p.lastDate ? formatDay(p.lastDate) : ""}</span>
+              </span>
+            )}
+            onPick={(p) => onPick(p)}
             placeholder="Search name or nickname…"
-            className={inputClass}
+            label="Search player"
+            emptyText="No matches."
+            inline
+            autoFocus
           />
           <button
+            type="button"
             onClick={() => setCreating({ name: query.trim(), nickname: "" })}
-            className="self-start text-sm text-[var(--accent)] hover:underline"
+            className="self-start text-sm font-medium text-[var(--accent)] hover:underline min-h-9"
           >
             + New person{query.trim() ? ` “${query.trim()}”` : ""}
           </button>
-          <ul className="flex flex-col divide-y divide-[var(--border)] -mx-1">
-            {list.map((p) => (
-              <li key={p.id}>
-                <button
-                  onClick={() => onPick(p)}
-                  className="w-full text-left px-1 py-3 flex items-center justify-between gap-3 hover:bg-[var(--surface-alt)] rounded-[10px] transition-colors"
-                >
-                  <span className="min-w-0">
-                    <span className="block text-sm text-[var(--text)] truncate">
-                      {p.nickname || p.name}
-                      {p.nickname && <span className="text-[var(--text-muted)]"> · {p.name}</span>}
-                    </span>
-                    <span className="block text-xs text-[var(--text-muted)]">
-                      {inMatch.includes(p.id)
-                        ? "In this match: picking swaps places"
-                        : p.partnerSets > 0
-                          ? `${p.partnerSets} ${p.partnerSets === 1 ? "set" : "sets"} together · ${p.sets} total`
-                          : p.sets > 0
-                            ? `${p.sets} ${p.sets === 1 ? "set" : "sets"}, all as opponent`
-                            : "Hasn't played yet"}
-                    </span>
-                  </span>
-                  <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">
-                    {p.lastDate ? formatDay(p.lastDate) : ""}
-                  </span>
-                </button>
-              </li>
-            ))}
-            {list.length === 0 && <li className="py-6 text-center text-sm text-[var(--text-muted)]">No matches.</li>}
-          </ul>
         </div>
       )}
     </Sheet>

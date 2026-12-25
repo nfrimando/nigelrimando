@@ -37,7 +37,29 @@ import {
   type ChargeItem,
   type TransportMode,
 } from "@/lib/transports";
-import { Sheet, Spinner, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn, todayPH } from "./ui";
+import {
+  Combobox,
+  DateHeading,
+  EmptyState,
+  List,
+  PageHeader,
+  Pager,
+  SearchField,
+  Segmented,
+  Sheet,
+  Skeleton,
+  Spinner,
+  SuggestInput,
+  chip,
+  ghostBtn,
+  inputClass,
+  labelClass,
+  primaryBtn,
+  secondaryBtn,
+  todayPH,
+  useDebounced,
+  useFeedback,
+} from "./ui";
 
 // ── Shared bits ─────────────────────────────────────────────────────────────
 
@@ -70,13 +92,6 @@ function nowPH(): string {
   }).format(new Date());
 }
 
-const chip = (on: boolean) =>
-  `inline-flex items-center gap-1.5 min-h-9 px-3 rounded-full text-xs font-medium border transition-colors duration-200 ${
-    on
-      ? "bg-[var(--accent)] border-[var(--accent)] text-white"
-      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-  }`;
-
 function Field({ label, children, aside }: { label: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -85,32 +100,6 @@ function Field({ label, children, aside }: { label: string; children: React.Reac
         {aside}
       </div>
       {children}
-    </div>
-  );
-}
-
-function Pager({ page, totalPages, go }: { page: number; totalPages: number; go: (p: number) => void }) {
-  if (totalPages <= 1) return null;
-  return (
-    <div className="flex items-center justify-between gap-4 mt-4">
-      <button onClick={() => go(page - 1)} disabled={page <= 1} className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40">
-        ← Newer
-      </button>
-      <span className="text-xs text-[var(--text-muted)] font-mono">
-        {page} / {totalPages}
-      </span>
-      <button onClick={() => go(page + 1)} disabled={page >= totalPages} className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40">
-        Older →
-      </button>
-    </div>
-  );
-}
-
-function DayHeader({ date }: { date: string }) {
-  return (
-    <div className="pt-4 pb-1.5 first:pt-0">
-      <span className="text-[11px] font-semibold text-[var(--accent)] tracking-wide uppercase">{formatDay(date)}</span>
-      <span className="text-[11px] text-[var(--text-muted)] font-mono ml-2">{date}</span>
     </div>
   );
 }
@@ -135,23 +124,19 @@ type View = "trips" | "charging";
 export default function TransportsSection() {
   const [view, setView] = useState<View>("trips");
   return (
-    <div className="flex flex-col gap-4">
-      <div className="inline-flex self-start rounded-[14px] bg-[var(--surface-alt)] p-1" role="group" aria-label="Transports view">
-        {(["trips", "charging"] as const).map((v) => (
-          <button
-            key={v}
-            onClick={() => setView(v)}
-            aria-pressed={view === v}
-            className={`px-4 min-h-9 rounded-[11px] text-sm font-medium transition-colors duration-200 ${
-              view === v ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text)]"
-            }`}
-          >
-            {v === "trips" ? "Trips" : "Charging"}
-          </button>
-        ))}
-      </div>
+    <section>
+      <PageHeader title="Transports" subtitle="Trips and charging" />
+      <Segmented
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "trips", label: "Trips" },
+          { value: "charging", label: "Charging" },
+        ]}
+        className="mb-4 sm:max-w-xs"
+      />
       {view === "trips" ? <TripsView /> : <ChargesView />}
-    </div>
+    </section>
   );
 }
 
@@ -221,8 +206,9 @@ function TripsView() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [fetching, setFetching] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const query = useDebounced(search.trim(), 300);
   const [modeFilter, setModeFilter] = useState("");
   const [sugg, setSugg] = useState<TransportSuggestions | null>(null);
   const [sheet, setSheet] = useState<{ id: number | null; form: TripForm; title: string } | null>(null);
@@ -243,6 +229,7 @@ function TripsView() {
       }
     } finally {
       setFetching(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -253,9 +240,14 @@ function TripsView() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
-    load(1, "", "");
     loadSuggestions();
-  }, [load, loadSuggestions]);
+  }, [loadSuggestions]);
+
+  // Page 1 on mount and whenever the (debounced) search or mode filter changes.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
+    load(1, query, modeFilter);
+  }, [load, query, modeFilter]);
 
   const topMode: TransportMode = useMemo(() => {
     const m = sugg?.modes[0]?.mode;
@@ -289,17 +281,8 @@ function TripsView() {
     });
   }
 
-  function commitSearch(v: string) {
-    const q = v.trim();
-    if (q === query || (q.length > 0 && q.length < 2)) return;
-    setQuery(q);
-    load(1, q, modeFilter);
-  }
-
   function pickMode(m: string) {
-    const next = modeFilter === m ? "" : m;
-    setModeFilter(next);
-    load(1, query, next);
+    setModeFilter((cur) => (cur === m ? "" : m));
   }
 
   function afterSave() {
@@ -313,15 +296,8 @@ function TripsView() {
     : null;
 
   return (
-    <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-6">
-      <div className="flex items-center justify-between gap-3 mb-4">
-        <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2">
-          Trips <span className="font-normal text-[var(--text-muted)] text-sm">({total})</span>
-          {fetching && <Spinner />}
-        </h2>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 mb-4">
+    <div>
+      <div className="grid grid-cols-2 gap-2 mb-3">
         <button onClick={openNew} className={primaryBtn}>
           <Plus size={16} /> Trip
         </button>
@@ -331,20 +307,12 @@ function TripsView() {
         </button>
       </div>
 
-      <div className="flex flex-col gap-2 mb-4">
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onBlur={(e) => commitSearch(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && commitSearch(search)}
-          placeholder="Search place, provider, notes, date…"
-          className={inputClass}
-        />
+      <div className="flex flex-col gap-2 mb-3">
+        <SearchField value={search} onChange={setSearch} placeholder="Search place, provider, notes, date…" />
         {sugg && sugg.modes.length > 1 && (
           <div className="flex gap-1.5 overflow-x-auto scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
             {sugg.modes.map(({ mode, trips }) => (
-              <button key={mode} onClick={() => pickMode(mode)} className={`${chip(modeFilter === mode)} shrink-0`}>
+              <button key={mode} onClick={() => pickMode(mode)} aria-pressed={modeFilter === mode} className={`${chip(modeFilter === mode)} shrink-0`}>
                 <ModeIcon mode={mode} size={14} />
                 {modeLabel(mode)}
                 <span className="opacity-60 font-mono">{trips}</span>
@@ -354,23 +322,30 @@ function TripsView() {
         )}
       </div>
 
-      {rows.length === 0 ? (
-        <p className="text-sm text-[var(--text-muted)] py-6 text-center">{fetching ? "Loading…" : "No trips found."}</p>
+      <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-1 px-1">
+        <span className="font-mono tabular-nums">{total.toLocaleString()} trips</span>
+        {fetching && loaded && <Spinner />}
+      </div>
+
+      {!loaded ? (
+        <Skeleton rows={6} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={query || modeFilter ? "No trips match." : "No trips yet."} />
       ) : (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-1">
           {groupByDate(rows).map(([date, dayRows]) => (
             <div key={date}>
-              <DayHeader date={date} />
-              <div className="flex flex-col divide-y divide-[var(--border)]">
+              <DateHeading date={date} right={`${dayRows.length} ${dayRows.length === 1 ? "trip" : "trips"}`} />
+              <List>
                 {dayRows.map((r) => (
                   <TripListRow key={r.id} row={r} onOpen={() => setSheet({ id: r.id, form: tripToForm(r), title: "Edit trip" })} />
                 ))}
-              </div>
+              </List>
             </div>
           ))}
         </div>
       )}
-      <Pager page={page} totalPages={totalPages} go={(p) => load(p, query, modeFilter)} />
+      <Pager page={page} totalPages={totalPages} onPage={(p) => load(p, query, modeFilter)} busy={fetching} />
 
       {sheet && (
         <TripSheet
@@ -383,7 +358,7 @@ function TripsView() {
           onSaved={afterSave}
         />
       )}
-    </section>
+    </div>
   );
 }
 
@@ -393,8 +368,9 @@ function TripListRow({ row, onOpen }: { row: TripRow; onOpen: () => void }) {
     row.driverPersonId === MY_PERSON_ID ? "I drove" : row.driverName ? `${row.driverName} drove` : null;
   const tags = [row.provider, who].filter(Boolean);
   return (
-    <button onClick={onOpen} className="w-full text-left py-3 flex gap-3 items-start hover:bg-[var(--surface-alt)] -mx-2 px-2 rounded-[12px] transition-colors duration-200">
-      <span className="mt-0.5 w-8 h-8 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--accent)] flex items-center justify-center" title={modeLabel(row.mode)}>
+    <li>
+    <button onClick={onOpen} className="w-full text-left px-4 py-3 min-h-[60px] flex gap-3 items-start hover:bg-[var(--surface-alt)]/50 transition-colors duration-200">
+      <span className="mt-0.5 w-9 h-9 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--accent)] flex items-center justify-center" title={modeLabel(row.mode)}>
         <ModeIcon mode={row.mode} />
       </span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -428,6 +404,7 @@ function TripListRow({ row, onOpen }: { row: TripRow; onOpen: () => void }) {
         {dur && <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[var(--surface-alt)] text-[var(--accent)]">{dur}</span>}
       </span>
     </button>
+    </li>
   );
 }
 
@@ -437,24 +414,17 @@ function PlaceField({
   onChange,
   options,
   exclude,
-  listId,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: string[];
   exclude: string;
-  listId: string;
 }) {
   const quick = options.filter((o) => o !== exclude && o !== value).slice(0, 5);
   return (
     <Field label={label}>
-      <input list={listId} value={value} onChange={(e) => onChange(e.target.value)} className={inputClass} autoComplete="off" placeholder="Place" />
-      <datalist id={listId}>
-        {options.map((o) => (
-          <option key={o} value={o} />
-        ))}
-      </datalist>
+      <SuggestInput value={value} onChange={onChange} options={options.filter((o) => o !== exclude)} placeholder="Place" />
       {quick.length > 0 && (
         <div className="flex gap-1.5 overflow-x-auto scrollbar-none">
           {quick.map((o) => (
@@ -491,7 +461,6 @@ function DriverPicker({
   set: (patch: Partial<TripForm>) => void;
 }) {
   const [people, setPeople] = useState<Person[] | null>(null);
-  const [q, setQ] = useState("");
 
   useEffect(() => {
     if (form.driver !== "person" || people) return;
@@ -501,13 +470,7 @@ function DriverPicker({
   }, [form.driver, people]);
 
   const chosen = people?.find((p) => p.id === form.driverPersonId);
-  const matches = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!people || !s) return [];
-    return people
-      .filter((p) => p.id !== MY_PERSON_ID && `${p.name} ${p.nickname ?? ""}`.toLowerCase().includes(s))
-      .slice(0, 6);
-  }, [people, q]);
+  const others = useMemo(() => (people ?? []).filter((p) => p.id !== MY_PERSON_ID), [people]);
 
   return (
     <Field label="Who drove?">
@@ -534,28 +497,25 @@ function DriverPicker({
           {chosen && form.driverPersonId != null ? (
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[14px] bg-[var(--surface-alt)] text-sm">
               <span>{chosen.nickname ? `${chosen.nickname} (${chosen.name})` : chosen.name}</span>
-              <button type="button" onClick={() => set({ driverPersonId: null })} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+              <button type="button" onClick={() => set({ driverPersonId: null })} className="text-xs font-medium text-[var(--accent)] min-h-8 px-2">
                 Change
               </button>
             </div>
           ) : (
-            <>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={people ? "Search people…" : "Loading people…"} className={inputClass} />
-              {matches.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    set({ driverPersonId: p.id });
-                    setQ("");
-                  }}
-                  className="text-left px-3 py-2 rounded-[12px] text-sm hover:bg-[var(--surface-alt)]"
-                >
+            <Combobox
+              items={others}
+              itemKey={(p) => p.id}
+              itemText={(p) => `${p.name} ${p.nickname ?? ""}`}
+              renderItem={(p) => (
+                <span className="block px-3 py-2.5 text-sm">
                   {p.nickname ? `${p.nickname} · ` : ""}
                   <span className="text-[var(--text-muted)]">{p.name}</span>
-                </button>
-              ))}
-            </>
+                </span>
+              )}
+              onPick={(p) => set({ driverPersonId: p.id })}
+              placeholder={people ? "Search people…" : "Loading people…"}
+              max={6}
+            />
           )}
         </div>
       )}
@@ -582,6 +542,7 @@ function TripSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [more, setMore] = useState(!!(initial.notes || initial.videoUrl));
+  const { confirm, toast } = useFeedback();
   const set = (patch: Partial<TripForm>) => setForm((f) => ({ ...f, ...patch }));
   const meta = MODE_META[form.mode];
 
@@ -619,17 +580,36 @@ function TripSheet({
   }
 
   async function remove() {
-    if (!id || !confirm("Delete this trip?")) return;
+    if (!id || !(await confirm({ title: "Delete this trip?", confirmLabel: "Delete", destructive: true }))) return;
     setSaving(true);
     const res = await fetch(`/api/admin/transports/${id}`, { method: "DELETE" });
     setSaving(false);
-    if (res.ok) onSaved();
+    if (res.ok) {
+      toast("Trip deleted");
+      onSaved();
+    }
     else setError("Couldn’t delete.");
   }
 
   return (
-    <Sheet title={title} onClose={onClose}>
-      <form onSubmit={save} className="flex flex-col gap-5">
+    <Sheet
+      title={title}
+      onClose={onClose}
+      footer={
+        <div className="flex gap-2">
+          {id && (
+            <button type="button" onClick={remove} disabled={saving} className={`${ghostBtn} !text-[var(--warm)]`}>
+              Delete
+            </button>
+          )}
+          <button type="submit" form="trip-form" disabled={saving || badTimes} className={`${primaryBtn} flex-1`}>
+            {saving && <Spinner light />}
+            {id ? "Save" : "Add trip"}
+          </button>
+        </div>
+      }
+    >
+      <form id="trip-form" onSubmit={save} className="flex flex-col gap-5">
         <Field label="Mode">
           <div className="grid grid-cols-4 gap-1.5">
             {modes.map((m) => {
@@ -659,12 +639,7 @@ function TripSheet({
 
         {meta.asksProvider && !(meta.asksDriver && form.driver !== "hired") && (
           <Field label={form.mode === "train" || form.mode === "bus" ? "Line / operator" : "App / provider"}>
-            <input list="trip-providers" value={form.provider} onChange={(e) => set({ provider: e.target.value })} className={inputClass} autoComplete="off" placeholder="Optional" />
-            <datalist id="trip-providers">
-              {providers.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
+            <SuggestInput value={form.provider} onChange={(v) => set({ provider: v })} options={providers} placeholder="Optional" />
             {meta.providers.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {meta.providers.map((p) => (
@@ -678,7 +653,7 @@ function TripSheet({
         )}
 
         <div className="flex flex-col gap-3">
-          <PlaceField label="From" value={form.origin} onChange={(v) => set({ origin: v })} options={places} exclude={form.destination} listId="trip-from" />
+          <PlaceField label="From" value={form.origin} onChange={(v) => set({ origin: v })} options={places} exclude={form.destination} />
           <div className="flex justify-center -my-1">
             <button
               type="button"
@@ -688,7 +663,7 @@ function TripSheet({
               <ArrowLeftRight size={14} className="rotate-90" /> Swap
             </button>
           </div>
-          <PlaceField label="To" value={form.destination} onChange={(v) => set({ destination: v })} options={places} exclude={form.origin} listId="trip-to" />
+          <PlaceField label="To" value={form.destination} onChange={(v) => set({ destination: v })} options={places} exclude={form.origin} />
         </div>
 
         <Field label="Date">
@@ -724,17 +699,6 @@ function TripSheet({
         )}
 
         {error && <p className="text-sm text-red-500">{error}</p>}
-        <div className="flex gap-2 pt-1 sticky bottom-0 bg-[var(--surface)] pb-1">
-          <button type="submit" disabled={saving || badTimes} className={`${primaryBtn} flex-1`}>
-            {saving && <Spinner light />}
-            {id ? "Save" : "Add trip"}
-          </button>
-          {id && (
-            <button type="button" onClick={remove} disabled={saving} className={`${secondaryBtn} text-[var(--warm)]`}>
-              Delete
-            </button>
-          )}
-        </div>
       </form>
     </Sheet>
   );
@@ -764,6 +728,7 @@ function ChargesView() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [fetching, setFetching] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [sheet, setSheet] = useState<{ id: number | null; form: ChargeForm } | null>(null);
 
   const load = useCallback(async (p: number) => {
@@ -779,6 +744,7 @@ function ChargesView() {
       }
     } finally {
       setFetching(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -790,12 +756,8 @@ function ChargesView() {
   const newForm = (item: ChargeItem): ChargeForm => ({ date: todayPH(), time: "", item, barsBefore: null, notes: "" });
 
   return (
-    <section className="bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-6">
-      <h2 className="font-heading font-bold text-base text-[var(--text)] flex items-center gap-2 mb-4">
-        Charging <span className="font-normal text-[var(--text-muted)] text-sm">({total})</span>
-        {fetching && <Spinner />}
-      </h2>
-      <div className="grid grid-cols-2 gap-2 mb-4">
+    <div>
+      <div className="grid grid-cols-2 gap-2 mb-3">
         {CHARGE_ITEMS.map((item) => {
           const Icon = ITEM_ICON[item];
           return (
@@ -807,25 +769,32 @@ function ChargesView() {
         })}
       </div>
 
-      {rows.length === 0 ? (
-        <p className="text-sm text-[var(--text-muted)] py-6 text-center">{fetching ? "Loading…" : "No charges yet."}</p>
+      <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-1 px-1">
+        <span className="font-mono tabular-nums">{total.toLocaleString()} charges</span>
+        {fetching && loaded && <Spinner />}
+      </div>
+
+      {!loaded ? (
+        <Skeleton rows={6} />
+      ) : rows.length === 0 ? (
+        <EmptyState title="No charges yet." />
       ) : (
-        <div className="flex flex-col">
+        <div className="flex flex-col gap-1">
           {groupByDate(rows).map(([date, dayRows]) => (
             <div key={date}>
-              <DayHeader date={date} />
-              <div className="flex flex-col divide-y divide-[var(--border)]">
+              <DateHeading date={date} />
+              <List>
                 {dayRows.map((c) => {
                   const Icon = ITEM_ICON[c.item];
                   return (
+                    <li key={c.id}>
                     <button
-                      key={c.id}
                       onClick={() =>
                         setSheet({ id: c.id, form: { date: c.date, time: c.time ?? "", item: c.item, barsBefore: c.barsBefore, notes: c.notes ?? "" } })
                       }
-                      className="w-full text-left py-3 flex items-center gap-3 hover:bg-[var(--surface-alt)] -mx-2 px-2 rounded-[12px] transition-colors duration-200"
+                      className="w-full text-left px-4 py-3 min-h-[60px] flex items-center gap-3 hover:bg-[var(--surface-alt)]/50 transition-colors duration-200"
                     >
-                      <span className="w-8 h-8 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--accent)] flex items-center justify-center">
+                      <span className="w-9 h-9 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--accent)] flex items-center justify-center">
                         <Icon size={16} strokeWidth={1.75} />
                       </span>
                       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
@@ -845,14 +814,15 @@ function ChargesView() {
                       </span>
                       {c.item === "ebike" && <Bars value={c.barsBefore} />}
                     </button>
+                    </li>
                   );
                 })}
-              </div>
+              </List>
             </div>
           ))}
         </div>
       )}
-      <Pager page={page} totalPages={totalPages} go={load} />
+      <Pager page={page} totalPages={totalPages} onPage={load} busy={fetching} />
 
       {sheet && (
         <ChargeSheet
@@ -866,7 +836,7 @@ function ChargesView() {
           }}
         />
       )}
-    </section>
+    </div>
   );
 }
 
@@ -884,6 +854,7 @@ function ChargeSheet({
   const [form, setForm] = useState<ChargeForm>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const { confirm, toast } = useFeedback();
   const set = (patch: Partial<ChargeForm>) => setForm((f) => ({ ...f, ...patch }));
 
   async function save(e: React.FormEvent) {
@@ -906,17 +877,36 @@ function ChargeSheet({
   }
 
   async function remove() {
-    if (!id || !confirm("Delete this charge?")) return;
+    if (!id || !(await confirm({ title: "Delete this charge?", confirmLabel: "Delete", destructive: true }))) return;
     setSaving(true);
     const res = await fetch(`/api/admin/charges/${id}`, { method: "DELETE" });
     setSaving(false);
-    if (res.ok) onSaved();
+    if (res.ok) {
+      toast("Charge deleted");
+      onSaved();
+    }
     else setError("Couldn’t delete.");
   }
 
   return (
-    <Sheet title={id ? "Edit charge" : "New charge"} onClose={onClose}>
-      <form onSubmit={save} className="flex flex-col gap-5">
+    <Sheet
+      title={id ? "Edit charge" : "New charge"}
+      onClose={onClose}
+      footer={
+        <div className="flex gap-2">
+          {id && (
+            <button type="button" onClick={remove} disabled={saving} className={`${ghostBtn} !text-[var(--warm)]`}>
+              Delete
+            </button>
+          )}
+          <button type="submit" form="charge-form" disabled={saving} className={`${primaryBtn} flex-1`}>
+            {saving && <Spinner light />}
+            {id ? "Save" : "Add charge"}
+          </button>
+        </div>
+      }
+    >
+      <form id="charge-form" onSubmit={save} className="flex flex-col gap-5">
         <Field label="What">
           <div className="flex gap-1.5">
             {CHARGE_ITEMS.map((item) => {
@@ -965,19 +955,24 @@ function ChargeSheet({
           />
         </Field>
         {error && <p className="text-sm text-red-500">{error}</p>}
-        <div className="flex gap-2 pt-1">
-          <button type="submit" disabled={saving} className={`${primaryBtn} flex-1`}>
-            {saving && <Spinner light />}
-            {id ? "Save" : "Add charge"}
-          </button>
-          {id && (
-            <button type="button" onClick={remove} disabled={saving} className={`${secondaryBtn} text-[var(--warm)]`}>
-              Delete
-            </button>
-          )}
-        </div>
       </form>
     </Sheet>
   );
 }
 
+
+/** "+ Trip" from outside this tab (Today): loads suggestions, prefills like the Trips view does. */
+export function NewTripSheet({ date, onClose, onSaved }: { date?: string; onClose: () => void; onSaved: () => void }) {
+  const [sugg, setSugg] = useState<TransportSuggestions | null | undefined>(undefined);
+  useEffect(() => {
+    fetch("/api/admin/transports/places")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setSugg);
+  }, []);
+  if (sugg === undefined) return null;
+  const m = sugg?.modes[0]?.mode;
+  const form = emptyTrip(m && isMode(m) ? m : "ebike");
+  if (date) form.date = date;
+  if (sugg?.latest && sugg.latest.date === form.date && sugg.latest.destination) form.origin = sugg.latest.destination;
+  return <TripSheet id={null} title="New trip" initial={form} sugg={sugg} onClose={onClose} onSaved={onSaved} />;
+}

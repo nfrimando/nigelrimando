@@ -1,20 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Card,
+  EmptyState,
+  Fab,
+  Field,
+  List,
+  ListRow,
+  PageHeader,
+  Pager,
   Sheet,
+  Skeleton,
   Spinner,
   formatDay,
   inputClass,
   labelClass,
   primaryBtn,
-  secondaryBtn,
+  relativeDay,
   todayPH,
 } from "@/app/admin/ui";
 
-type WorkoutSummary = {
+export type WorkoutSummary = {
   id: number;
   date: string;
   block: string | null;
@@ -35,6 +43,7 @@ export default function WorkoutsSection() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [fetching, setFetching] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [showNew, setShowNew] = useState(false);
 
   async function fetchPage(p: number) {
@@ -46,6 +55,7 @@ export default function WorkoutsSection() {
       setPage(p);
     }
     setFetching(false);
+    setLoaded(true);
   }
 
   function load(p: number) {
@@ -59,89 +69,84 @@ export default function WorkoutsSection() {
   }, []);
 
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-heading font-bold text-base text-[var(--text)] tracking-tight flex items-center gap-2">
-          Workouts {fetching && <Spinner />}
-        </h2>
-        <button onClick={() => setShowNew(true)} className={primaryBtn}>
-          + New workout
-        </button>
-      </div>
+    <section>
+      <PageHeader
+        title="Workouts"
+        subtitle="Plan from a past session, then tick sets off"
+        busy={fetching && loaded}
+        actions={
+          <button onClick={() => setShowNew(true)} className={`${primaryBtn} hidden md:inline-flex`}>
+            + New workout
+          </button>
+        }
+      />
 
-      <ul className="flex flex-col gap-3">
-        {workouts.map((w) => {
-          const bw = blockWeek(w);
-          const pending = w.setCount - w.loggedCount;
-          return (
-            <li key={w.id}>
-              <Link
+      {!loaded ? (
+        <Skeleton rows={6} />
+      ) : workouts.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No workouts yet."
+            action={
+              <button onClick={() => setShowNew(true)} className={primaryBtn}>
+                + New workout
+              </button>
+            }
+          />
+        </Card>
+      ) : (
+        <List>
+          {workouts.map((w) => {
+            const bw = blockWeek(w);
+            const pending = w.setCount - w.loggedCount;
+            const names = w.exercises.slice(0, 4).join(", ") + (w.exercises.length > 4 ? ` +${w.exercises.length - 4}` : "");
+            return (
+              <ListRow
+                key={w.id}
                 href={`/admin/workouts/${w.id}`}
-                className="block bg-[var(--surface)] rounded-[20px] border border-[var(--border)] p-4 sm:p-5 hover:border-[var(--accent)] transition-colors duration-200"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-heading font-bold text-[15px] text-[var(--text)] tracking-tight">
-                      {formatDay(w.date)}
-                      {w.label && <span className="font-sans font-normal text-[var(--text-muted)]"> · {w.label}</span>}
-                    </p>
-                    {bw && <p className="text-xs text-[var(--text-muted)] mt-0.5">{bw}</p>}
-                  </div>
+                leading={
+                  <span className="w-10 h-10 rounded-[12px] bg-[var(--surface-alt)] flex flex-col items-center justify-center leading-none">
+                    <span className="text-[9px] uppercase tracking-wide text-[var(--text-muted)]">
+                      {new Date(w.date + "T00:00:00").toLocaleDateString("en-US", { month: "short" })}
+                    </span>
+                    <span className="font-mono text-sm font-semibold text-[var(--text)]">{Number(w.date.slice(8))}</span>
+                  </span>
+                }
+                title={
+                  <>
+                    {w.label || relativeDay(w.date)}
+                    {w.label && <span className="font-normal text-[var(--text-muted)]"> · {relativeDay(w.date)}</span>}
+                  </>
+                }
+                meta={[bw, names].filter(Boolean).join(" · ") || "No exercises yet"}
+                trailing={
                   <span
-                    className={`font-mono text-[11px] rounded-[8px] px-2 py-1 shrink-0 border ${
-                      pending > 0
-                        ? "text-[var(--warm)] border-[var(--warm)]/30 bg-[var(--warm)]/5"
-                        : "text-[var(--accent)] border-[var(--border)] bg-[var(--surface-alt)]"
+                    className={`font-mono text-[11px] tabular-nums rounded-full px-2 py-0.5 ${
+                      pending > 0 ? "text-[var(--warm)] bg-[var(--warm)]/10" : "text-[var(--text-muted)] bg-[var(--surface-alt)]"
                     }`}
                   >
-                    {pending > 0 ? `${w.loggedCount}/${w.setCount} logged` : `${w.setCount} sets`}
+                    {pending > 0 ? `${w.loggedCount}/${w.setCount}` : `${w.setCount} sets`}
                   </span>
-                </div>
-                {w.exercises.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {w.exercises.slice(0, 6).map((name) => (
-                      <span key={name} className="text-[11px] text-[var(--text-muted)] bg-[var(--surface-alt)] rounded-full px-2.5 py-0.5">
-                        {name}
-                      </span>
-                    ))}
-                    {w.exercises.length > 6 && (
-                      <span className="text-[11px] text-[var(--text-muted)] px-1 py-0.5">+{w.exercises.length - 6}</span>
-                    )}
-                  </div>
-                )}
-              </Link>
-            </li>
-          );
-        })}
-        {!fetching && workouts.length === 0 && (
-          <li className="text-sm text-[var(--text-muted)] py-8 text-center">No workouts yet.</li>
-        )}
-      </ul>
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <button onClick={() => load(page - 1)} disabled={page <= 1 || fetching} className={secondaryBtn}>
-            ← Newer
-          </button>
-          <span className="text-xs text-[var(--text-muted)] font-mono">
-            {page} / {totalPages}
-          </span>
-          <button onClick={() => load(page + 1)} disabled={page >= totalPages || fetching} className={secondaryBtn}>
-            Older →
-          </button>
-        </div>
+                }
+              />
+            );
+          })}
+        </List>
       )}
+
+      <Pager page={page} totalPages={totalPages} onPage={load} busy={fetching} />
+      <Fab onClick={() => setShowNew(true)} label="New workout" />
 
       {showNew && <NewWorkoutSheet recent={page === 1 ? workouts.slice(0, 10) : []} onClose={() => setShowNew(false)} />}
     </section>
   );
 }
 
-function NewWorkoutSheet({ recent, onClose }: { recent: WorkoutSummary[]; onClose: () => void }) {
+export function NewWorkoutSheet({ recent, onClose, defaultDate }: { recent: WorkoutSummary[]; onClose: () => void; defaultDate?: string }) {
   const router = useRouter();
   const [sourceId, setSourceId] = useState<number | null>(recent[0]?.id ?? null);
   const source = recent.find((w) => w.id === sourceId) ?? null;
-  const [date, setDate] = useState(todayPH());
+  const [date, setDate] = useState(defaultDate ?? todayPH());
   const [label, setLabel] = useState(source?.label ?? "");
   const [block, setBlock] = useState(source?.block ?? "");
   const [week, setWeek] = useState(source?.week != null ? String(source.week) : "");
@@ -175,7 +180,16 @@ function NewWorkoutSheet({ recent, onClose }: { recent: WorkoutSummary[]; onClos
   }
 
   return (
-    <Sheet title="New workout" onClose={onClose}>
+    <Sheet
+      title="New workout"
+      onClose={onClose}
+      footer={
+        <button onClick={create} disabled={saving || !date} className={`${primaryBtn} w-full`}>
+          {saving && <Spinner light />}
+          {source ? `Copy ${source.setCount} sets as plan` : "Create workout"}
+        </button>
+      }
+    >
       <div className="flex flex-col gap-5">
         <div>
           <p className={`${labelClass} mb-2`}>Start from</p>
@@ -196,26 +210,27 @@ function NewWorkoutSheet({ recent, onClose }: { recent: WorkoutSummary[]; onClos
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1 col-span-2">
-            <span className={labelClass}>Date</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
-          </label>
-          <label className="flex flex-col gap-1 col-span-2">
-            <span className={labelClass}>Label</span>
-            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Push A" className={inputClass} />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Block</span>
+          <div className="col-span-2">
+            <Field label="Date">
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
+            </Field>
+          </div>
+          <div className="col-span-2">
+            <Field label="Label">
+              <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Push A" className={inputClass} />
+            </Field>
+          </div>
+          <Field label="Block">
             <input value={block} onChange={(e) => setBlock(e.target.value)} inputMode="numeric" placeholder="44" className={inputClass} />
-          </label>
-          <label className="flex flex-col gap-1">
+          </Field>
+          <label className="flex flex-col gap-1.5">
             <span className={labelClass}>Week</span>
             <div className="flex gap-1.5">
               <input value={week} onChange={(e) => setWeek(e.target.value)} inputMode="numeric" placeholder="1" className={inputClass} />
               <button
                 type="button"
                 onClick={() => setWeek(String((Number(week) || 0) + 1))}
-                className="shrink-0 px-3 rounded-[14px] border border-[var(--border)] text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="shrink-0 min-w-11 px-3 rounded-[14px] border border-[var(--border)] text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-alt)] transition-colors duration-200"
                 title="Next week"
               >
                 +1
@@ -225,10 +240,6 @@ function NewWorkoutSheet({ recent, onClose }: { recent: WorkoutSummary[]; onClos
         </div>
 
         {error && <p className="text-sm text-red-500">{error}</p>}
-        <button onClick={create} disabled={saving || !date} className={primaryBtn}>
-          {saving && <Spinner light />}
-          {source ? `Copy ${source.setCount} sets as plan` : "Create workout"}
-        </button>
       </div>
     </Sheet>
   );
@@ -239,7 +250,8 @@ function SourceOption({ selected, onClick, title, sub }: { selected: boolean; on
     <button
       type="button"
       onClick={onClick}
-      className={`text-left rounded-[14px] border px-3.5 py-2.5 transition-colors duration-200 ${
+      aria-pressed={selected}
+      className={`text-left rounded-[14px] border px-3.5 py-2.5 min-h-12 transition-colors duration-200 ${
         selected ? "border-[var(--accent)] bg-[var(--accent)]/5" : "border-[var(--border)] hover:bg-[var(--surface-alt)]"
       }`}
     >

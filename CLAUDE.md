@@ -300,6 +300,28 @@ Private nightly "interview" journal. Raw material for future LLM narration/analy
   thoughts/interactions/workouts as context. `GET /api/admin/journal/export?from&to` returns Markdown
   merging journal answers + thoughts + interactions by date, for pasting into an LLM.
 
+## Admin UI
+
+Every private page (`/admin`, the two editors, `/admin/journal`, `/admin/analysis`) is one mobile-first app.
+
+- **Shell:** `app/admin/AdminFrame.tsx`. Phones get a bottom bar (Today · Log · Journal · Analysis · More); desktop
+  gets a 240px sidebar. "Log" reopens the last daily tab (localStorage `admin:lastLogTab`) with an underline switcher
+  across the daily tabs; "More" holds Setup, View site and Sign out. `/admin?tab=…` still selects a section; the
+  default is **Today** and the old names "Sets" / "Padel Sets" still map. `app/admin/layout.tsx` sets the viewport
+  (`viewport-fit=cover`), noindex and the feedback provider. The workout and padel editors are full-screen with
+  `EditorHeader` (no bottom bar).
+- **Today** (`TodaySection.tsx`): step through days; tiles for people, habits, gym, padel, trips, spend and thoughts,
+  each with a quick-add sheet. Those sheets are exported from their sections (`ThoughtSheet`, `ExpenseSheet`,
+  `NewTripSheet`, `LogInteractionsSheet`, `HabitDaySheet`, `NewWorkoutSheet`). Reuse them; don't duplicate forms.
+- **Primitives** live in `app/admin/ui.tsx` and nowhere else: `PageHeader`, `Card`, `List`/`ListRow`, `DateHeading`,
+  `Field`, `Segmented`, `Switch`, `Stepper`, `SearchField` + `useDebounced`, `Skeleton`, `EmptyState`, `Pager`,
+  `LoadMore`, `Fab`, `Sheet` (stacked: Esc closes the top one; sticky `footer` slot for actions), `chip()`, the button
+  classes, and `useFeedback()` for `toast()` and a promise-based `confirm()`.
+- **Rules:** any searched list uses `Combobox` (↑/↓, Enter, Esc; `inline` inside sheets) and free text with past
+  values uses `SuggestInput`, not `<datalist>`. Never call `window.confirm`/`alert`. Edits happen in sheets, never
+  inline in rows. Lists never unmount on refetch: `Skeleton` only on the first load, then a header spinner, so the
+  scroll position stays. Inputs are 16px on phones (no iOS zoom) and tap targets ≥ 44px.
+
 ## TODO: Deferred homepage sections
 
 ### What I've built (Featured builds)
@@ -320,9 +342,14 @@ Private nightly "interview" journal. Raw material for future LLM narration/analy
 app/
   layout.tsx, page.tsx       ← root + homepage (public)
   login/                     ← session login
-  admin/                     ← protected dashboard
+  admin/                     ← protected app (see "Admin UI")
+    AdminFrame.tsx           ← nav shell: bottom bar on phones, sidebar on desktop
+    ui.tsx                   ← admin design system (all shared primitives)
+    TodaySection.tsx         ← default home: the day at a glance + quick add
+    *Section.tsx             ← one per tab; people-ui.tsx = shared people/group sheets
     workouts/[id]/           ← mobile workout editor
     padel/[date]/            ← mobile "log a day" padel editor
+    journal/, analysis/      ← render inside AdminFrame
   journal/
     sets/                    ← exercise journal (consistency, lifts, volume)
     padel/                   ← padel analytics

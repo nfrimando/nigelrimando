@@ -5,7 +5,25 @@ import type { Person } from "@/lib/schema";
 import type { PersonWithMeta } from "@/app/api/admin/persons/route";
 import type { PersonLabelSpan } from "@/app/api/admin/persons/[id]/labels/route";
 import { Avatar, BulkGroupSheet, LabelQueueSheet, ManageLabelsSheet, PersonLabelSheet, chip, useLabels } from "./people-ui";
-import { Sheet, Spinner, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn } from "./ui";
+import {
+  Card,
+  Combobox,
+  EmptyState,
+  Fab,
+  Field,
+  PageHeader,
+  SearchField,
+  Sheet,
+  Skeleton,
+  Spinner,
+  formatDay,
+  ghostBtn,
+  inputClass,
+  labelClass,
+  primaryBtn,
+  secondaryBtn,
+  useFeedback,
+} from "./ui";
 import { descendantIds, groupPath, groupTree, labelsAt, todayPH } from "@/lib/people";
 
 type Draft = { name: string; nickname: string; imageUrl: string };
@@ -16,19 +34,16 @@ function DetailsFields({ draft, onChange, onSubmit }: { draft: Draft; onChange: 
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && onSubmit();
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex flex-col gap-1.5">
-        <span className={labelClass}>Name</span>
+      <Field label="Name">
         <input value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} onKeyDown={enter} placeholder="Full name" className={inputClass} />
-      </label>
+      </Field>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1.5">
-          <span className={labelClass}>Nickname</span>
+        <Field label="Nickname">
           <input value={draft.nickname} onChange={(e) => onChange({ ...draft, nickname: e.target.value })} onKeyDown={enter} placeholder="Optional" className={inputClass} />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={labelClass}>Photo URL</span>
-          <input value={draft.imageUrl} onChange={(e) => onChange({ ...draft, imageUrl: e.target.value })} onKeyDown={enter} placeholder="https://…" className={inputClass} />
-        </label>
+        </Field>
+        <Field label="Photo URL">
+          <input type="url" value={draft.imageUrl} onChange={(e) => onChange({ ...draft, imageUrl: e.target.value })} onKeyDown={enter} placeholder="https://…" className={inputClass} />
+        </Field>
       </div>
     </div>
   );
@@ -44,7 +59,7 @@ export default function PersonsSection() {
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [flash, setFlash] = useState("");
-  const [error, setError] = useState("");
+  const { confirm, toast } = useFeedback();
 
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -66,8 +81,7 @@ export default function PersonsSection() {
   }, []);
 
   function showError(message: string) {
-    setError(message);
-    setTimeout(() => setError(""), 4000);
+    toast(message, { tone: "error" });
   }
 
   function changeFilter(next: number | "none" | null) {
@@ -142,11 +156,12 @@ export default function PersonsSection() {
 
   /** Returns an error message for the sheet to show, or null when deleted. */
   async function deletePerson(p: PersonWithMeta): Promise<string | null> {
-    if (!confirm(`Delete ${p.name}?`)) return null;
+    if (!(await confirm({ title: `Delete ${p.name}?`, confirmLabel: "Delete", destructive: true }))) return null;
     const res = await fetch(`/api/admin/persons/${p.id}`, { method: "DELETE" });
     if (!res.ok) return (await res.json().catch(() => ({}))).error ?? "Couldn’t delete.";
     setOpenId(null);
     dropLocal(p.id);
+    toast(`${p.name} deleted`);
     return null;
   }
 
@@ -160,6 +175,7 @@ export default function PersonsSection() {
     if (!res.ok) return (await res.json().catch(() => ({}))).error ?? "Couldn’t merge.";
     dropLocal(from.id);
     setOpenId(into.id);
+    toast(`Merged into ${into.name}`);
     fetchPersons(); // counts and groups of `into` changed; refetch in place
     reloadLabels();
     return null;
@@ -207,55 +223,60 @@ export default function PersonsSection() {
   };
 
   return (
-    <div>
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">
-          {persons.length} people
-          {unlabelled > 0 && <span className="hidden sm:inline"> · {unlabelled} without a group</span>}
-        </h2>
-        <div className="flex items-center gap-2">
-          <button onClick={() => setShowManage(true)} className={secondaryBtn}>
-            Groups
-          </button>
-          <button onClick={() => setAdding(true)} className={primaryBtn}>
-            + Person
-          </button>
-        </div>
-      </div>
+    <section>
+      <PageHeader
+        title="People"
+        subtitle={
+          <>
+            {persons.length} people
+            {unlabelled > 0 && <span> · {unlabelled} without a group</span>}
+          </>
+        }
+        actions={
+          <>
+            <button onClick={() => setShowManage(true)} className={secondaryBtn}>
+              Groups
+            </button>
+            <button onClick={() => setAdding(true)} className={`${primaryBtn} hidden md:inline-flex`}>
+              + Person
+            </button>
+          </>
+        }
+      />
 
-      <input className={`${inputClass} mb-3`} placeholder="Search by name or nickname…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <SearchField value={search} onChange={setSearch} placeholder="Search by name or nickname…" className="mb-3" />
 
-      <div className="flex gap-1.5 overflow-x-auto scrollbar-none mb-3 -mx-1 px-1">
-        <button onClick={() => changeFilter(null)} className={`${chip(labelFilter === null)} shrink-0`}>
+      <div className="flex gap-1.5 overflow-x-auto scrollbar-none mb-3 -mx-4 px-4 sm:mx-0 sm:px-0">
+        <button onClick={() => changeFilter(null)} aria-pressed={labelFilter === null} className={`${chip(labelFilter === null)} shrink-0`}>
           All
         </button>
-        <button onClick={() => changeFilter(labelFilter === "none" ? null : "none")} className={`${chip(labelFilter === "none")} shrink-0`}>
+        <button onClick={() => changeFilter(labelFilter === "none" ? null : "none")} aria-pressed={labelFilter === "none"} className={`${chip(labelFilter === "none")} shrink-0`}>
           No group <span className="opacity-60 font-mono">{unlabelled}</span>
         </button>
         {groupTree(labels)
           .filter((l) => labelCounts.get(l.id))
           .map((l) => (
-            <button key={l.id} onClick={() => changeFilter(labelFilter === l.id ? null : l.id)} className={`${chip(labelFilter === l.id)} shrink-0`}>
+            <button key={l.id} onClick={() => changeFilter(labelFilter === l.id ? null : l.id)} aria-pressed={labelFilter === l.id} className={`${chip(labelFilter === l.id)} shrink-0`}>
               {l.depth ? "› " : ""}
               {l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
             </button>
           ))}
       </div>
       {labelFilter === "none" && unlabelled > 0 && (
-        <button onClick={() => setShowQueue(true)} className="text-xs font-medium text-[var(--accent)] hover:underline mb-3">
+        <button onClick={() => setShowQueue(true)} className="text-xs font-medium text-[var(--accent)] hover:underline mb-3 min-h-8">
           Group them one by one (most-seen first) →
         </button>
       )}
 
-      {error && <p className="text-sm text-red-500 mb-3">{error}</p>}
-
       {!loaded ? (
-        <p className="text-sm text-[var(--text-muted)] py-6">Loading…</p>
+        <Skeleton rows={8} />
       ) : filtered.length === 0 ? (
-        <p className="text-sm text-[var(--text-muted)] py-6">{q ? "No matches." : "Nobody here."}</p>
+        <Card>
+          <EmptyState title={q ? "No matches." : "Nobody here."} />
+        </Card>
       ) : (
-        <div className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-          <div className="flex items-center gap-3 px-3 sm:px-4 h-10 border-b border-[var(--border)] bg-[var(--surface-alt)]/60">
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-4 h-11 border-b border-[var(--border)] bg-[var(--surface-alt)]/50">
             <input
               type="checkbox"
               aria-label="Select all shown"
@@ -270,7 +291,7 @@ export default function PersonsSection() {
                   return n;
                 })
               }
-              className="w-4 h-4 accent-[var(--accent)] shrink-0"
+              className="w-[18px] h-[18px] accent-[var(--accent)] shrink-0"
             />
             <span className={labelClass}>
               {filtered.length} {filtered.length === 1 ? "person" : "people"}
@@ -286,28 +307,28 @@ export default function PersonsSection() {
               return (
                 <li
                   key={p.id}
-                  className={`flex items-center gap-3 px-3 sm:px-4 min-h-14 transition-colors duration-200 ${
-                    isSel ? "bg-[var(--accent)]/[0.06]" : "hover:bg-[var(--surface-alt)]/60"
+                  className={`flex items-center gap-3 px-4 min-h-[60px] transition-colors duration-200 ${
+                    isSel ? "bg-[var(--accent)]/[0.06]" : "hover:bg-[var(--surface-alt)]/50"
                   }`}
                 >
-                  <label className="flex items-center self-stretch cursor-pointer">
+                  <label className="flex items-center self-stretch cursor-pointer -ml-2 pl-2 pr-1">
                     <input
                       type="checkbox"
                       aria-label={`Select ${p.name}`}
                       checked={isSel}
                       onChange={() => toggleSelect(p.id)}
-                      className="w-4 h-4 accent-[var(--accent)]"
+                      className="w-[18px] h-[18px] accent-[var(--accent)]"
                     />
                   </label>
                   <button type="button" onClick={() => setOpenId(p.id)} className="flex flex-1 min-w-0 items-center gap-3 py-2.5 text-left">
-                    <Avatar name={p.nickname || p.name} imageUrl={p.imageUrl} size={32} />
+                    <Avatar name={p.nickname || p.name} imageUrl={p.imageUrl} size={36} />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm font-medium text-[var(--text)] truncate">
                         {p.name}
                         {p.nickname && p.nickname !== p.name && <span className="font-normal text-[var(--text-muted)]"> · {p.nickname}</span>}
                       </span>
                       {/* Groups sit under the name on small screens, in their own column on wide ones. */}
-                      <span className="block md:hidden text-xs truncate">
+                      <span className="block md:hidden text-xs truncate mt-0.5">
                         {groups ? (
                           <span className="text-[var(--text-muted)]">{groups}</span>
                         ) : p.interactions > 0 ? (
@@ -319,25 +340,27 @@ export default function PersonsSection() {
                       {groups ? <span className="text-[var(--text)]">{groups}</span> : <span className="text-[var(--text-muted)]">—</span>}
                     </span>
                     <span className="hidden sm:block w-24 text-right">
-                      <span className="block font-mono text-xs text-[var(--text)]">{p.interactions || "—"}</span>
+                      <span className="block font-mono text-xs text-[var(--text)] tabular-nums">{p.interactions || "—"}</span>
                       {p.lastInteraction && <span className="block text-[10px] text-[var(--text-muted)]">{formatDay(p.lastInteraction)}</span>}
                     </span>
-                    <span className="w-4 text-[var(--text-muted)]" aria-hidden>
-                      ›
-                    </span>
+                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-[var(--text-muted)]/60">
+                      <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
                   </button>
                 </li>
               );
             })}
           </ul>
-        </div>
+        </Card>
       )}
+
+      {selected.size === 0 && <Fab onClick={() => setAdding(true)} label="Add person" />}
 
       {selected.size > 0 && (
         <>
           <div className="h-20" aria-hidden />
-          <div className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none">
-            <div className="pointer-events-auto mx-auto max-w-lg flex items-center gap-2 rounded-[20px] border border-[var(--border)] bg-[var(--surface)] shadow-lg px-4 py-2.5">
+          <div className="fixed inset-x-0 z-30 px-4 bottom-[calc(72px+env(safe-area-inset-bottom))] md:bottom-0 md:left-60 md:pb-6 pointer-events-none">
+            <div className="pointer-events-auto mx-auto max-w-lg flex items-center gap-2 rounded-[20px] border border-[var(--border)] bg-[var(--surface)] shadow-lg px-4 py-2.5 admin-sheet-up">
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-[var(--text)]">{selected.size} selected</p>
                 {flash && <p className="text-[11px] text-[var(--success)] truncate">✓ {flash}</p>}
@@ -402,7 +425,7 @@ export default function PersonsSection() {
           }}
         />
       )}
-    </div>
+    </section>
   );
 }
 
@@ -426,8 +449,8 @@ function PersonSheet({
 }) {
   const [footerError, setFooterError] = useState("");
   const [merging, setMerging] = useState(false);
-  const [mergeQuery, setMergeQuery] = useState("");
   const [mergeBusy, setMergeBusy] = useState(false);
+  const { confirm } = useFeedback();
   const [draft, setDraft] = useState<Draft>(draftOf(person));
   const [saved, setSaved] = useState<Draft>(draftOf(person));
   const [saving, setSaving] = useState(false);
@@ -466,7 +489,7 @@ function PersonSheet({
               {saving && <Spinner light />}
               Save details
             </button>
-            <button type="button" onClick={() => setDraft(saved)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] px-2 min-h-9">
+            <button type="button" onClick={() => setDraft(saved)} className={ghostBtn}>
               Discard
             </button>
           </>
@@ -477,16 +500,10 @@ function PersonSheet({
     </section>
   );
 
-  // Likely duplicates first: same first word of the name, then everyone matching the search.
+  // Likely duplicates (same first word of the name) are suggested before typing; search covers everyone.
   const first = person.name.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  const mq = mergeQuery.trim().toLowerCase();
-  const candidates = people
-    .filter((p) => p.id !== person.id)
-    .filter((p) =>
-      mq ? p.name.toLowerCase().includes(mq) || (p.nickname ?? "").toLowerCase().includes(mq) : p.name.toLowerCase().startsWith(first),
-    )
-    .sort((a, b) => b.interactions - a.interactions)
-    .slice(0, 8);
+  const others = people.filter((p) => p.id !== person.id).sort((a, b) => b.interactions - a.interactions);
+  const likely = others.filter((p) => first && p.name.toLowerCase().startsWith(first));
 
   async function merge(into: PersonWithMeta) {
     const what = [
@@ -496,8 +513,13 @@ function PersonSheet({
     ]
       .filter(Boolean)
       .join(", ");
-    if (!confirm(`Merge “${person.name}” (#${person.id}) into “${into.name}” (#${into.id})?\n\nIts ${what} move to ${into.name}, then #${person.id} is deleted. This can’t be undone.`))
-      return;
+    const ok = await confirm({
+      title: `Merge into ${into.name}?`,
+      body: `“${person.name}” (#${person.id}) folds into “${into.name}” (#${into.id}). Its ${what} move to ${into.name}, then #${person.id} is deleted. This can’t be undone.`,
+      confirmLabel: "Merge",
+      destructive: true,
+    });
+    if (!ok) return;
     setMergeBusy(true);
     setFooterError("");
     const err = await onMerge(into);
@@ -537,35 +559,32 @@ function PersonSheet({
             Keep the other person and fold this one into them. Interactions, groups, padel sets and trips move over; this
             entry is deleted.
           </p>
-          <input autoFocus value={mergeQuery} onChange={(e) => setMergeQuery(e.target.value)} placeholder="Search the person to keep…" className={inputClass} />
-          {candidates.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)] py-1">{mq ? "No matches." : "Type a name to search."}</p>
-          ) : (
-            <ul className="flex flex-col">
-              {candidates.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    disabled={mergeBusy}
-                    onClick={() => merge(c)}
-                    className="w-full flex items-center gap-2.5 rounded-[10px] px-2 py-2 text-left hover:bg-[var(--surface)] disabled:opacity-50"
-                  >
-                    <Avatar name={c.nickname || c.name} imageUrl={c.imageUrl} size={28} />
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-sm text-[var(--text)] truncate">
-                        {c.name}
-                        {c.nickname && c.nickname !== c.name && <span className="text-[var(--text-muted)]"> · {c.nickname}</span>}
-                      </span>
-                      <span className="block text-[11px] text-[var(--text-muted)] truncate">
-                        #{c.id} · {c.interactions} interactions{c.labels.length ? ` · ${c.labels.map((l) => l.name).join(", ")}` : ""}
-                      </span>
-                    </span>
-                    {mergeBusy && <Spinner />}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Combobox
+            items={others}
+            suggestions={likely}
+            itemKey={(c) => c.id}
+            itemText={(c) => `${c.name} ${c.nickname ?? ""} ${c.id}`}
+            renderItem={(c) => (
+              <span className={`flex items-center gap-2.5 px-2 py-2 ${mergeBusy ? "opacity-50" : ""}`}>
+                <Avatar name={c.nickname || c.name} imageUrl={c.imageUrl} size={28} />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm text-[var(--text)] truncate">
+                    {c.name}
+                    {c.nickname && c.nickname !== c.name && <span className="text-[var(--text-muted)]"> · {c.nickname}</span>}
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                    #{c.id} · {c.interactions} interactions{c.labels.length ? ` · ${c.labels.map((l) => l.name).join(", ")}` : ""}
+                  </span>
+                </span>
+                {mergeBusy && <Spinner />}
+              </span>
+            )}
+            onPick={(c) => !mergeBusy && merge(c)}
+            placeholder="Search the person to keep…"
+            emptyText="No matches."
+            inline
+            autoFocus
+          />
         </div>
       )}
       {footerError && <p className="text-sm text-red-500">{footerError}</p>}
@@ -580,8 +599,10 @@ function PersonSheet({
       footer={footer}
       onChanged={onSpans}
       onClose={() => {
-        if (dirty && !confirm("Discard unsaved changes to name, nickname or photo?")) return;
-        onClose();
+        if (!dirty) return onClose();
+        confirm({ title: "Discard unsaved changes?", body: "Name, nickname or photo edits will be lost.", confirmLabel: "Discard", destructive: true }).then(
+          (ok) => ok && onClose(),
+        );
       }}
     />
   );
@@ -610,14 +631,19 @@ function AddPersonSheet({ onClose, onAdded }: { onClose: () => void; onAdded: (p
   }
 
   return (
-    <Sheet title="New person" onClose={onClose}>
-      <div className="flex flex-col gap-4">
-        <DetailsFields draft={draft} onChange={setDraft} onSubmit={add} />
-        {error && <p className="text-sm text-red-500">{error}</p>}
-        <button type="button" onClick={add} disabled={busy || !draft.name.trim()} className={primaryBtn}>
+    <Sheet
+      title="New person"
+      onClose={onClose}
+      footer={
+        <button type="button" onClick={add} disabled={busy || !draft.name.trim()} className={`${primaryBtn} w-full`}>
           {busy && <Spinner light />}
           Add and choose groups
         </button>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <DetailsFields draft={draft} onChange={setDraft} onSubmit={add} />
+        {error && <p className="text-sm text-red-500">{error}</p>}
       </div>
     </Sheet>
   );
