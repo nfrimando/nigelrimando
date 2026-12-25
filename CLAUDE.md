@@ -254,27 +254,33 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   heatmap, minutes per week, weekday/start-hour patterns, places, routes and charging cadence.
 - **Telegram bot:** still writes the old shape (`event_type`, `item`) and needs updating to the above.
 
-## Interactions & people labels
+## Interactions & people groups
 
 Private: who I interacted with each day and its effect on my day. Names never appear on public pages; analysis
-should go through labels/categories.
+should go through groups/categories.
 
+- **Groups, not closeness:** a person's labels say *where I know them from* (High school, College, a company and a
+  team inside it, Padel, Family), never how close we are. No "friend" / "close friend" tiers.
 - **Tables:** `interactions` (`entry_date`, `person_id`, `sentiment`, `note`, `source`; `rank` is legacy daily top-5
-  ordering, kept but no longer written). `relationship_labels` = label vocabulary (`name` unique, `category` ∈
-  family | partner | friends | hobby | work | other with a DB CHECK, `sort_order`, `is_active`). `person_labels` = a
-  person holding a label over a date span (`since` NULL = always, `until` NULL = still true; DB CHECK `until >= since`;
-  partial unique index: one open span per person + label).
-- **Semantics:** `sentiment` is −2…+2 (app-enforced; NULL = not rated, common in old rows). Labels are time-aware:
-  a relationship change ends the old span (`until` = day before) and opens a new one (`since` = that day), so past
-  interactions keep the label that was true then. View `interaction_labels` joins each interaction to its labels as
-  of `entry_date`; use it for any label/category analysis.
-- **Code:** `lib/people.ts` (client-safe constants and helpers: `LABEL_CATEGORIES`, `SENTIMENTS`, `labelsAt`).
-  `lib/people-db.ts` (server loaders using the view). `lib/interaction-input.ts` validates payloads.
-  Shared UI in `app/admin/people-ui.tsx` (label sheet, labelling queue, label manager, sentiment picker).
+  ordering, kept but no longer written). `relationship_labels` = the groups (UI calls them "Groups": `name` unique,
+  `category` ∈ family | partner | school | work | hobby | community | other with a DB CHECK, `parent_id` for nesting,
+  `sort_order`, `is_active`). `person_labels` = a person in a group over a date span (`since` NULL = always, `until`
+  NULL = still true; DB CHECK `until >= since`; partial unique index: one open span per person + group).
+- **Nesting:** `parent_id` makes "Accenture › Data team". A subgroup always has its parent's category (API-enforced,
+  cascades on move/recategorise; no cycles). View `label_ancestors` (`label_id`, `ancestor_id`, `depth`, self at 0)
+  rolls a group up to every ancestor: join it to `interaction_labels` to analyse at company or category level.
+  Display names are full paths via `groupPath()`; server loaders in `lib/people-db.ts` already return paths as `name`.
+- **Semantics:** `sentiment` is −2…+2 (app-enforced; NULL = not rated, common in old rows). Spans are time-aware:
+  leaving a group sets `until`, so past interactions keep the groups that were true then. View `interaction_labels`
+  joins each interaction to its groups as of `entry_date`; use it for any group/category analysis.
+- **Code:** `lib/people.ts` (client-safe: `LABEL_CATEGORIES`, `SENTIMENTS`, `labelsAt`, `groupPath`, `groupTree`,
+  `descendantIds`). `lib/people-db.ts` (server loaders). `lib/interaction-input.ts` validates payloads. Shared UI in
+  `app/admin/people-ui.tsx` (`GroupPicker` with inline "+ New group", person groups sheet, queue, group manager).
 - **Admin flow:** Admin → Interactions (after Transports). "+ Log" picks people (recent chips + search) with a −2…+2
-  chip each, all in one save. The "N people unlabelled" bar opens a one-time queue (most-seen first, "Padel friend"
-  pre-selected for padel players). A person's label sheet handles add (since always/today/date), "Ended…", "Remove
-  (mistake)" and "Replaces…" (changed-to). Persons tab (Setup) shows labels, filters by label, and has "Manage labels".
+  chip each, all in one save. "N people without a group" opens a one-time queue (most-seen first, "Padel" pre-selected
+  for padel players). A person's Groups sheet: tap a group to add it (since always, or "from a date…"), ⋯ → "Left on…"
+  or "Remove (mistake)". Groups are managed (add, subgroup, rename, move inside, recategorise, retire, delete when
+  unused) from that sheet or Persons tab → "Groups"; Persons filters roll up to parent groups.
 
 ## Journal (`/admin/journal`)
 

@@ -8,7 +8,9 @@ import {
   CATEGORY_LABEL,
   LABEL_CATEGORIES,
   SENTIMENTS,
-  dayBefore,
+  descendantIds,
+  groupPath,
+  groupTree,
   sentimentText,
   shortName,
   spanCovers,
@@ -87,9 +89,162 @@ function monthDay(date: string | null, fallback: string): string {
   return date ? formatDay(date, true).replace(/^\w+, /, "") : fallback;
 }
 
-// ── Person label sheet ──────────────────────────────────────────────────────
+// ── Group picker (shared by the person sheet and the queue) ────────────────
 
-type SinceMode = "always" | "today" | "date";
+async function send(url: string, method: string, body?: unknown): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return res.ok ? { ok: true, data } : { ok: false, error: (data as { error?: string }).error || "Couldn’t save." };
+}
+
+const catHeading = "text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]";
+
+/**
+ * Active groups as chips under category headings, subgroups after their parent ("› Data team").
+ * Ends with "+ New group", which creates a group inline and hands it to `onCreated`.
+ */
+export function GroupPicker({
+  groups,
+  selected,
+  hidden,
+  onPick,
+  onCreated,
+  disabled,
+}: {
+  groups: LabelWithUsage[];
+  selected?: number[];
+  hidden?: Set<number>;
+  onPick: (id: number) => void;
+  onCreated: (group: LabelWithUsage) => void;
+  disabled?: boolean;
+}) {
+  const [creating, setCreating] = useState(false);
+  const active = groups.filter((g) => g.isActive);
+  const tree = groupTree(active).filter((g) => !hidden?.has(g.id));
+
+  return (
+    <div className="flex flex-col gap-3">
+      {LABEL_CATEGORIES.map((cat) => {
+        const items = tree.filter((g) => g.category === cat);
+        if (!items.length) return null;
+        return (
+          <div key={cat} className="flex flex-col gap-1.5">
+            <span className={catHeading}>{CATEGORY_LABEL[cat]}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {items.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onPick(g.id)}
+                  className={chip(!!selected?.includes(g.id))}
+                  title={groupPath(active, g.id)}
+                >
+                  {g.depth > 0 && <span className="opacity-60">{groupPath(active, g.parentId!)} ›</span>}
+                  {g.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {creating ? (
+        <NewGroupForm
+          groups={active}
+          onCancel={() => setCreating(false)}
+          onCreated={(g) => {
+            setCreating(false);
+            onCreated(g);
+          }}
+        />
+      ) : (
+        <button type="button" onClick={() => setCreating(true)} className={`${chip(false)} self-start border-dashed`}>
+          + New group
+        </button>
+      )}
+    </div>
+  );
+}
+
+function NewGroupForm({
+  groups,
+  onCancel,
+  onCreated,
+  initialParent = null,
+}: {
+  groups: LabelWithUsage[];
+  onCancel: () => void;
+  onCreated: (g: LabelWithUsage) => void;
+  initialParent?: number | null;
+}) {
+  const [name, setName] = useState("");
+  const [parentId, setParentId] = useState<number | null>(initialParent);
+  const [category, setCategory] = useState<LabelCategory>("school");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const r = await send("/api/admin/labels", "POST", { name, category, parentId });
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    onCreated({ ...(r.data as LabelWithUsage), people: 0, children: 0 });
+  }
+
+  return (
+    <form onSubmit={create} className="flex flex-col gap-2.5 rounded-[14px] bg-[var(--surface-alt)] p-3">
+      <input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={parentId ? "e.g. Data team" : "e.g. College, Accenture, Running club"}
+        className={inputClass}
+      />
+      <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+        Inside
+        <select
+          value={parentId ?? ""}
+          onChange={(e) => setParentId(e.target.value ? Number(e.target.value) : null)}
+          className="h-9 flex-1 min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--text)]"
+        >
+          <option value="">— nothing (top-level group) —</option>
+          {groupTree(groups).map((g) => (
+            <option key={g.id} value={g.id}>
+              {groupPath(groups, g.id)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {parentId == null && (
+        <div className="flex flex-wrap gap-1.5">
+          {LABEL_CATEGORIES.map((c) => (
+            <button key={c} type="button" onClick={() => setCategory(c)} className={chip(category === c)}>
+              {CATEGORY_LABEL[c]}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="text-xs text-red-500">{error}</p>}
+      <div className="flex items-center gap-2">
+        <button type="submit" disabled={busy || !name.trim()} className={`${primaryBtn} flex-1`}>
+          {busy && <Spinner light />}
+          Create group
+        </button>
+        <button type="button" onClick={onCancel} className={secondaryBtn}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ── Person groups sheet ─────────────────────────────────────────────────────
 
 export function PersonLabelSheet({
   person,
@@ -100,15 +255,14 @@ export function PersonLabelSheet({
   onClose: () => void;
   onChanged?: () => void;
 }) {
-  const { labels } = useLabels();
+  const { labels, reload: reloadLabels } = useLabels();
   const [spans, setSpans] = useState<PersonLabelSpan[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [adding, setAdding] = useState<number | null>(null);
-  const [sinceMode, setSinceMode] = useState<SinceMode>("always");
+  const [dated, setDated] = useState(false); // add "from a date" instead of "always"
   const [sinceDate, setSinceDate] = useState(todayPH());
-  const [replaces, setReplaces] = useState<number[]>([]);
-  const [ending, setEnding] = useState<{ id: number; date: string } | null>(null);
+  const [menu, setMenu] = useState<{ id: number; date: string } | null>(null);
+  const [managing, setManaging] = useState(false);
   const today = todayPH();
 
   const load = useCallback(async () => {
@@ -122,18 +276,14 @@ export function PersonLabelSheet({
 
   const current = (spans ?? []).filter((s) => spanCovers(s, today));
   const past = (spans ?? []).filter((s) => !spanCovers(s, today));
-  const heldIds = new Set(current.map((s) => s.labelId));
-  const available = labels.filter((l) => l.isActive && !heldIds.has(l.id));
+  const held = new Set(current.map((s) => s.labelId));
 
-  async function run(fn: () => Promise<Response>) {
+  async function run(url: string, method: string, body?: unknown) {
     setBusy(true);
     setError("");
     try {
-      const res = await fn();
-      if (!res.ok) {
-        setError((await res.json().catch(() => ({}))).error || "Couldn’t save.");
-        return false;
-      }
+      const r = await send(url, method, body);
+      if (!r.ok) return setError(r.error), false;
       await load();
       onChanged?.();
       return true;
@@ -142,49 +292,20 @@ export function PersonLabelSheet({
     }
   }
 
-  function startAdd(labelId: number) {
-    setAdding(labelId);
-    // First label for someone: assume it was always true. Later ones: a change from today.
-    setSinceMode((spans ?? []).length === 0 ? "always" : "today");
-    setSinceDate(today);
-    setReplaces([]);
+  const add = (labelId: number) =>
+    run(`/api/admin/persons/${person.id}/labels`, "POST", { labelId, since: dated ? sinceDate : null });
+
+  async function leave() {
+    if (menu && (await run(`/api/admin/person-labels/${menu.id}`, "PATCH", { until: menu.date }))) setMenu(null);
   }
 
-  async function confirmAdd() {
-    if (adding == null) return;
-    const since = sinceMode === "always" ? null : sinceMode === "today" ? today : sinceDate;
-    const ok = await run(() =>
-      fetch(`/api/admin/persons/${person.id}/labels`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ labelId: adding, since, endLabelIds: since ? replaces : [] }),
-      }),
-    );
-    if (ok) setAdding(null);
+  async function remove(id: number) {
+    if (!confirm("Remove this group from them entirely? Use this only if it was a mistake.")) return;
+    if (await run(`/api/admin/person-labels/${id}`, "DELETE")) setMenu(null);
   }
-
-  async function endSpan() {
-    if (!ending) return;
-    const ok = await run(() =>
-      fetch(`/api/admin/person-labels/${ending.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ until: ending.date }),
-      }),
-    );
-    if (ok) setEnding(null);
-  }
-
-  async function removeSpan(id: number) {
-    if (!confirm("Remove this label entirely? Use this only if it was a mistake.")) return;
-    const ok = await run(() => fetch(`/api/admin/person-labels/${id}`, { method: "DELETE" }));
-    if (ok) setEnding(null);
-  }
-
-  const addingLabel = labels.find((l) => l.id === adding);
 
   return (
-    <Sheet title="Relationship" onClose={onClose}>
+    <Sheet title="Groups" onClose={onClose}>
       <div className="flex flex-col gap-5">
         <div className="flex items-center gap-3">
           <Avatar name={shortName(person)} imageUrl={person.imageUrl} size={40} />
@@ -196,38 +317,43 @@ export function PersonLabelSheet({
         </div>
 
         <section className="flex flex-col gap-2">
-          <span className={labelClass}>Now</span>
+          <span className={labelClass}>Known from</span>
           {spans === null ? (
             <p className="text-sm text-[var(--text-muted)]">Loading…</p>
           ) : current.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)]">No label yet.</p>
+            <p className="text-sm text-[var(--text-muted)]">No group yet. Tap one below.</p>
           ) : (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1.5">
               {current.map((s) => (
                 <div key={s.id} className="rounded-[14px] border border-[var(--border)] px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm text-[var(--text)]">
+                    <span className="text-sm text-[var(--text)] min-w-0 truncate">
                       {s.name}
-                      <span className="text-xs text-[var(--text-muted)] ml-2">since {monthDay(s.since, "always")}</span>
+                      {s.since && <span className="text-xs text-[var(--text-muted)] ml-2">since {monthDay(s.since, "")}</span>}
                     </span>
-                    {ending?.id !== s.id && (
-                      <button type="button" onClick={() => setEnding({ id: s.id, date: today })} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
-                        Ended…
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMenu(menu?.id === s.id ? null : { id: s.id, date: today })}
+                      className="min-w-9 min-h-9 -my-1.5 -mr-2 text-[var(--text-muted)] hover:text-[var(--text)]"
+                      aria-label={`Options for ${s.name}`}
+                    >
+                      ⋯
+                    </button>
                   </div>
-                  {ending?.id === s.id && (
-                    <div className="flex flex-wrap items-center gap-2 mt-2">
-                      <span className="text-xs text-[var(--text-muted)]">Last day</span>
-                      <input type="date" value={ending.date} onChange={(e) => setEnding({ id: s.id, date: e.target.value })} className={`${inputClass} w-auto py-1.5`} />
-                      <button type="button" onClick={endSpan} disabled={busy} className="text-xs font-medium text-[var(--accent)] hover:underline">
+                  {menu?.id === s.id && (
+                    <div className="flex flex-wrap items-center gap-2 mt-2 pt-2 border-t border-[var(--border)]">
+                      <span className="text-xs text-[var(--text-muted)]">Left on</span>
+                      <input
+                        type="date"
+                        value={menu.date}
+                        onChange={(e) => setMenu({ id: s.id, date: e.target.value })}
+                        className={`${inputClass} w-auto py-1.5`}
+                      />
+                      <button type="button" onClick={leave} disabled={busy} className="text-xs font-medium text-[var(--accent)] hover:underline">
                         Save
                       </button>
-                      <button type="button" onClick={() => removeSpan(s.id)} disabled={busy} className="text-xs text-[var(--warm)] hover:underline">
+                      <button type="button" onClick={() => remove(s.id)} disabled={busy} className="text-xs text-[var(--warm)] hover:underline ml-auto">
                         Remove (mistake)
-                      </button>
-                      <button type="button" onClick={() => setEnding(null)} className="text-xs text-[var(--text-muted)] hover:underline ml-auto">
-                        Cancel
                       </button>
                     </div>
                   )}
@@ -238,68 +364,48 @@ export function PersonLabelSheet({
         </section>
 
         <section className="flex flex-col gap-2">
-          <span className={labelClass}>{current.length ? "Add or change to" : "Add a label"}</span>
-          <div className="flex flex-wrap gap-1.5">
-            {available.map((l) => (
-              <button key={l.id} type="button" onClick={() => (adding === l.id ? setAdding(null) : startAdd(l.id))} className={chip(adding === l.id)}>
-                {l.name}
-              </button>
-            ))}
-          </div>
-          {addingLabel && (
-            <div className="flex flex-col gap-3 rounded-[14px] bg-[var(--surface-alt)] p-3">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs text-[var(--text-muted)]">{addingLabel.name} since</span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(["always", "today", "date"] as const).map((m) => (
-                    <button key={m} type="button" onClick={() => setSinceMode(m)} className={chip(sinceMode === m)}>
-                      {m === "always" ? "Always" : m === "today" ? "Today" : "Pick date"}
-                    </button>
-                  ))}
-                  {sinceMode === "date" && (
-                    <input type="date" value={sinceDate} onChange={(e) => setSinceDate(e.target.value)} className={`${inputClass} w-auto py-1.5`} />
-                  )}
-                </div>
-              </div>
-              {sinceMode !== "always" && current.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs text-[var(--text-muted)]">
-                    Replaces (ends on {monthDay(dayBefore(sinceMode === "today" ? today : sinceDate), "")})
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {current.map((s) => {
-                      const on = replaces.includes(s.labelId);
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setReplaces(on ? replaces.filter((x) => x !== s.labelId) : [...replaces, s.labelId])}
-                          className={chip(on)}
-                        >
-                          {s.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className={labelClass}>Add</span>
+            <span className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+              {dated ? (
+                <>
+                  from
+                  <input type="date" value={sinceDate} onChange={(e) => setSinceDate(e.target.value)} className={`${inputClass} w-auto py-1`} />
+                  <button type="button" onClick={() => setDated(false)} className="hover:text-[var(--text)]" aria-label="Back to always">
+                    ✕
+                  </button>
+                </>
+              ) : (
+                <button type="button" onClick={() => setDated(true)} className="hover:text-[var(--text)] hover:underline">
+                  always · from a date…
+                </button>
               )}
-              <button type="button" onClick={confirmAdd} disabled={busy} className={primaryBtn}>
-                {busy && <Spinner light />}
-                {replaces.length ? "Save change" : "Add label"}
-              </button>
-            </div>
-          )}
+            </span>
+          </div>
+          <GroupPicker
+            groups={labels}
+            hidden={held}
+            disabled={busy}
+            onPick={add}
+            onCreated={async (g) => {
+              await reloadLabels();
+              await add(g.id);
+            }}
+          />
+          <button type="button" onClick={() => setManaging(true)} className="self-start text-xs text-[var(--text-muted)] hover:text-[var(--text)] hover:underline">
+            Rename, nest or remove groups…
+          </button>
         </section>
 
         {past.length > 0 && (
           <section className="flex flex-col gap-1.5">
-            <span className={labelClass}>History</span>
+            <span className={labelClass}>Before</span>
             {past.map((s) => (
               <div key={s.id} className="flex items-center justify-between gap-2 text-sm">
-                <span className="text-[var(--text-muted)]">
+                <span className="text-[var(--text-muted)] min-w-0 truncate">
                   <span className="text-[var(--text)]">{s.name}</span> · {monthDay(s.since, "always")} → {monthDay(s.until, "now")}
                 </span>
-                <button type="button" onClick={() => removeSpan(s.id)} className="text-xs text-[var(--text-muted)] hover:text-[var(--warm)]" aria-label={`Remove ${s.name}`}>
+                <button type="button" onClick={() => remove(s.id)} className="text-xs text-[var(--text-muted)] hover:text-[var(--warm)]" aria-label={`Remove ${s.name}`}>
                   ✕
                 </button>
               </div>
@@ -309,14 +415,24 @@ export function PersonLabelSheet({
 
         {error && <p className="text-sm text-red-500">{error}</p>}
       </div>
+      {managing && (
+        <ManageLabelsSheet
+          onClose={() => setManaging(false)}
+          onChanged={() => {
+            reloadLabels();
+            load();
+            onChanged?.();
+          }}
+        />
+      )}
     </Sheet>
   );
 }
 
-// ── One-time labelling queue ────────────────────────────────────────────────
+// ── One-time grouping queue ─────────────────────────────────────────────────
 
 export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
-  const { labels } = useLabels();
+  const { labels, reload } = useLabels();
   const [queue, setQueue] = useState<LabelQueue | null>(null);
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<number[]>([]);
@@ -331,14 +447,15 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
   }, []);
 
   const person = queue?.people[index];
-  const padelLabel = labels.find((l) => l.name === "Padel friend" && l.isActive);
-  const active = labels.filter((l) => l.isActive);
+  const padel = labels.find((l) => l.isActive && l.parentId == null && /^padel\b/i.test(l.name));
 
-  // Pre-select "Padel friend" for people who show up in padel sets.
+  // Pre-select the Padel group for people who show up in padel sets.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset selection when the card changes
-    setPicked(person?.inPadel && padelLabel ? [padelLabel.id] : []);
-  }, [person, padelLabel]);
+    setPicked(person?.inPadel && padel ? [padel.id] : []);
+  }, [person, padel]);
+
+  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
   async function saveNext() {
     if (!person) return;
@@ -347,15 +464,8 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
     setError("");
     try {
       for (const labelId of picked) {
-        const res = await fetch(`/api/admin/persons/${person.id}/labels`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ labelId, since: null }),
-        });
-        if (!res.ok && res.status !== 409) {
-          setError((await res.json().catch(() => ({}))).error || "Couldn’t save.");
-          return;
-        }
+        const r = await send(`/api/admin/persons/${person.id}/labels`, "POST", { labelId, since: null });
+        if (!r.ok && !/already/i.test(r.error)) return setError(r.error);
       }
       setDone((d) => d + 1);
       setIndex((i) => i + 1);
@@ -368,12 +478,12 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
   const remaining = queue ? queue.people.length - index : 0;
 
   return (
-    <Sheet title="Label people" onClose={onClose}>
+    <Sheet title="Group people" onClose={onClose}>
       {!queue ? (
         <p className="text-sm text-[var(--text-muted)]">Loading…</p>
       ) : !person ? (
         <div className="flex flex-col gap-3 items-start">
-          <p className="text-sm text-[var(--text)]">{done ? `Labelled ${done} ${done === 1 ? "person" : "people"}. ` : ""}Nobody left in the queue.</p>
+          <p className="text-sm text-[var(--text)]">{done ? `Grouped ${done} ${done === 1 ? "person" : "people"}. ` : ""}Nobody left in the queue.</p>
           <button onClick={onClose} className={secondaryBtn}>
             Close
           </button>
@@ -381,7 +491,7 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
       ) : (
         <div className="flex flex-col gap-5">
           <p className="text-xs text-[var(--text-muted)]">
-            {remaining} left · most-seen first · labels apply since always (change them later in the person’s sheet)
+            {remaining} left · most-seen first · where do you know them from? (pick any; applies since always)
           </p>
           <div className="flex items-center gap-3">
             <Avatar name={shortName(person)} imageUrl={person.imageUrl} size={48} />
@@ -394,16 +504,15 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {active.map((l) => {
-              const on = picked.includes(l.id);
-              return (
-                <button key={l.id} type="button" onClick={() => setPicked(on ? picked.filter((x) => x !== l.id) : [...picked, l.id])} className={chip(on)}>
-                  {l.name}
-                </button>
-              );
-            })}
-          </div>
+          <GroupPicker
+            groups={labels}
+            selected={picked}
+            onPick={toggle}
+            onCreated={async (g) => {
+              await reload();
+              setPicked((p) => [...p, g.id]);
+            }}
+          />
           {error && <p className="text-sm text-red-500">{error}</p>}
           <div className="grid grid-cols-[1fr_auto] gap-2">
             <button onClick={saveNext} disabled={saving || picked.length === 0} className={primaryBtn}>
@@ -420,12 +529,12 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
   );
 }
 
-// ── Label vocabulary ────────────────────────────────────────────────────────
+// ── Manage groups (vocabulary) ──────────────────────────────────────────────
 
 export function ManageLabelsSheet({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
   const { labels, reload } = useLabels();
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState<LabelCategory>("friends");
+  const [adding, setAdding] = useState<{ parentId: number | null } | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -433,15 +542,8 @@ export function ManageLabelsSheet({ onClose, onChanged }: { onClose: () => void;
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(url, {
-        method,
-        headers: body ? { "Content-Type": "application/json" } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      if (!res.ok) {
-        setError((await res.json().catch(() => ({}))).error || "Couldn’t save.");
-        return false;
-      }
+      const r = await send(url, method, body);
+      if (!r.ok) return setError(r.error), false;
       await reload();
       onChanged?.();
       return true;
@@ -450,76 +552,183 @@ export function ManageLabelsSheet({ onClose, onChanged }: { onClose: () => void;
     }
   }
 
-  async function add(e: React.FormEvent) {
-    e.preventDefault();
-    if (await call("/api/admin/labels", "POST", { name, category })) setName("");
-  }
-
-  async function rename(id: number, current: string) {
-    const next = prompt("Rename label", current)?.trim();
-    if (next && next !== current) await call(`/api/admin/labels/${id}`, "PATCH", { name: next });
-  }
-
-  const sorted = [...labels].sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.sortOrder - b.sortOrder);
+  const tree = groupTree(labels);
 
   return (
-    <Sheet title="Labels" onClose={onClose}>
+    <Sheet title="Groups" onClose={onClose}>
       <div className="flex flex-col gap-5">
-        <form onSubmit={add} className="flex flex-col gap-2">
-          <span className={labelClass}>New label</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Running friend" className={inputClass} />
-          <div className="flex flex-wrap gap-1.5">
-            {LABEL_CATEGORIES.map((c) => (
-              <button key={c} type="button" onClick={() => setCategory(c)} className={chip(category === c)}>
-                {CATEGORY_LABEL[c]}
-              </button>
-            ))}
-          </div>
-          <button type="submit" disabled={busy || !name.trim()} className={primaryBtn}>
-            Add label
+        <p className="text-xs text-[var(--text-muted)]">
+          Groups are where you know someone from: High school, College, a company (with teams inside), Padel. Nest a group
+          to roll it up, e.g. Accenture › Data team.
+        </p>
+        {adding?.parentId === null ? (
+          <NewGroupForm
+            groups={labels.filter((l) => l.isActive)}
+            onCancel={() => setAdding(null)}
+            onCreated={async () => {
+              setAdding(null);
+              await reload();
+              onChanged?.();
+            }}
+          />
+        ) : (
+          <button type="button" onClick={() => setAdding({ parentId: null })} className={`${secondaryBtn} self-start`}>
+            + Group
           </button>
-        </form>
+        )}
 
-        <div className="flex flex-col divide-y divide-[var(--border)]">
-          {sorted.map((l) => (
-            <div key={l.id} className={`py-2.5 flex items-center gap-2 ${l.isActive ? "" : "opacity-50"}`}>
-              <div className="flex-1 min-w-0">
-                <button type="button" onClick={() => rename(l.id, l.name)} className="text-sm text-[var(--text)] hover:underline text-left">
-                  {l.name}
-                </button>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {l.people} {l.people === 1 ? "person" : "people"}
-                  {l.isActive ? "" : " · retired"}
-                </p>
-              </div>
-              <select
-                value={l.category}
-                onChange={(e) => call(`/api/admin/labels/${l.id}`, "PATCH", { category: e.target.value })}
-                className="h-9 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--text)]"
-                aria-label={`Category for ${l.name}`}
-              >
-                {LABEL_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {CATEGORY_LABEL[c]}
-                  </option>
+        {LABEL_CATEGORIES.map((cat) => {
+          const items = tree.filter((g) => g.category === cat);
+          if (!items.length) return null;
+          return (
+            <section key={cat} className="flex flex-col gap-1">
+              <span className={catHeading}>{CATEGORY_LABEL[cat]}</span>
+              <div className="flex flex-col divide-y divide-[var(--border)]">
+                {items.map((g) => (
+                  <div key={g.id} style={{ paddingLeft: g.depth * 16 }} className="py-2">
+                    {editing === g.id ? (
+                      <EditGroupRow
+                        group={g}
+                        groups={labels}
+                        busy={busy}
+                        onSave={async (patch) => (await call(`/api/admin/labels/${g.id}`, "PATCH", patch)) && setEditing(null)}
+                        onDelete={async () => confirm(`Delete "${g.name}"?`) && (await call(`/api/admin/labels/${g.id}`, "DELETE")) && setEditing(null)}
+                        onToggleActive={() => call(`/api/admin/labels/${g.id}`, "PATCH", { isActive: !g.isActive })}
+                        onCancel={() => setEditing(null)}
+                      />
+                    ) : (
+                      <div className={`flex items-center gap-2 ${g.isActive ? "" : "opacity-50"}`}>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm text-[var(--text)] truncate">
+                            {g.depth > 0 && <span className="text-[var(--text-muted)]">› </span>}
+                            {g.name}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            {g.people} {g.people === 1 ? "person" : "people"}
+                            {g.isActive ? "" : " · retired"}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAdding({ parentId: g.id })}
+                          className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-9 px-1"
+                        >
+                          + Subgroup
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(g.id)}
+                          className="text-xs font-medium text-[var(--accent)] hover:underline min-h-9 px-1"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+                    {adding?.parentId === g.id && (
+                      <div className="mt-2">
+                        <NewGroupForm
+                          groups={labels.filter((l) => l.isActive)}
+                          initialParent={g.id}
+                          onCancel={() => setAdding(null)}
+                          onCreated={async () => {
+                            setAdding(null);
+                            await reload();
+                            onChanged?.();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
                 ))}
-              </select>
-              <button
-                type="button"
-                onClick={() =>
-                  l.people === 0 && l.isActive
-                    ? confirm(`Delete "${l.name}"?`) && call(`/api/admin/labels/${l.id}`, "DELETE")
-                    : call(`/api/admin/labels/${l.id}`, "PATCH", { isActive: !l.isActive })
-                }
-                className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] w-14 text-right"
-              >
-                {l.people === 0 && l.isActive ? "Delete" : l.isActive ? "Retire" : "Restore"}
-              </button>
-            </div>
-          ))}
-        </div>
+              </div>
+            </section>
+          );
+        })}
         {error && <p className="text-sm text-red-500">{error}</p>}
       </div>
     </Sheet>
+  );
+}
+
+function EditGroupRow({
+  group,
+  groups,
+  busy,
+  onSave,
+  onDelete,
+  onToggleActive,
+  onCancel,
+}: {
+  group: LabelWithUsage;
+  groups: LabelWithUsage[];
+  busy: boolean;
+  onSave: (patch: { name: string; parentId: number | null; category?: LabelCategory }) => void;
+  onDelete: () => void;
+  onToggleActive: () => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(group.name);
+  const [parentId, setParentId] = useState<number | null>(group.parentId);
+  const [category, setCategory] = useState<LabelCategory>(group.category);
+  const blocked = descendantIds(groups, group.id);
+  const parents = groupTree(groups).filter((g) => g.id !== group.id && !blocked.has(g.id));
+  const deleteBlock = group.children > 0 ? "has subgroups" : group.people > 0 ? "in use, retire instead" : "";
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-[14px] bg-[var(--surface-alt)] p-3">
+      <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} aria-label="Group name" />
+      <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+        Inside
+        <select
+          value={parentId ?? ""}
+          onChange={(e) => setParentId(e.target.value ? Number(e.target.value) : null)}
+          className="h-9 flex-1 min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--text)]"
+        >
+          <option value="">— nothing (top-level group) —</option>
+          {parents.map((g) => (
+            <option key={g.id} value={g.id}>
+              {groupPath(groups, g.id)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {parentId == null && (
+        <div className="flex flex-wrap gap-1.5">
+          {LABEL_CATEGORIES.map((c) => (
+            <button key={c} type="button" onClick={() => setCategory(c)} className={chip(category === c)}>
+              {CATEGORY_LABEL[c]}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !name.trim()}
+          onClick={() => onSave({ name, parentId, ...(parentId == null ? { category } : {}) })}
+          className={primaryBtn}
+        >
+          {busy && <Spinner light />}
+          Save
+        </button>
+        <button type="button" onClick={onCancel} className={secondaryBtn}>
+          Cancel
+        </button>
+        <span className="ml-auto flex items-center gap-3">
+          <button type="button" onClick={onToggleActive} disabled={busy} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+            {group.isActive ? "Retire" : "Restore"}
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={busy || !!deleteBlock}
+            title={deleteBlock ? `Can’t delete: ${deleteBlock}` : undefined}
+            className="text-xs text-[var(--warm)] hover:underline disabled:opacity-40 disabled:no-underline"
+          >
+            Delete{deleteBlock ? ` (${deleteBlock})` : ""}
+          </button>
+        </span>
+      </div>
+    </div>
   );
 }

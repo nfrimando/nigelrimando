@@ -152,10 +152,10 @@ export default function InteractionsSection() {
           className="flex items-center justify-between gap-3 text-left rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 hover:bg-[var(--surface-alt)] transition-colors duration-200"
         >
           <span className="text-sm text-[var(--text)]">
-            <span className="font-medium">{queue.unlabelled} people unlabelled</span>
-            <span className="text-[var(--text-muted)]"> · {Math.round(queue.labelledShare * 100)}% of interactions labelled</span>
+            <span className="font-medium">{queue.unlabelled} people without a group</span>
+            <span className="text-[var(--text-muted)]"> · {Math.round(queue.labelledShare * 100)}% of interactions grouped</span>
           </span>
-          <span className="text-xs font-medium text-[var(--accent)] shrink-0">Label →</span>
+          <span className="text-xs font-medium text-[var(--accent)] shrink-0">Group them →</span>
         </button>
       )}
 
@@ -172,7 +172,7 @@ export default function InteractionsSection() {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter by person, label or note…"
+          placeholder="Filter by person, group or note…"
           className={`${inputClass} mb-2`}
         />
 
@@ -201,7 +201,7 @@ export default function InteractionsSection() {
                             {row.personName ?? row.note ?? "—"}
                           </span>
                           {row.personId != null && row.labels.length === 0 && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--warm)] opacity-60" title="No label" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--warm)] opacity-60" title="No group" />
                           )}
                         </button>
                         {idx < dayRows.length - 1 && <span className="text-[var(--text-muted)]">,</span>}
@@ -448,7 +448,7 @@ function EditSheet({
                 <LabelTags names={row.labels.map((l) => l.name)} />
               </span>
               <button type="button" onClick={() => onLabels(person)} className="text-xs font-medium text-[var(--accent)] hover:underline">
-                Labels
+                Groups
               </button>
               <button type="button" onClick={() => setChangingPerson(true)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
                 Change
@@ -466,7 +466,7 @@ function EditSheet({
             />
           )}
           {row.labels.length > 0 && personId === row.personId && (
-            <p className="text-[11px] text-[var(--text-muted)]">Labels shown are the ones true on {formatDay(row.entryDate, true)}.</p>
+            <p className="text-[11px] text-[var(--text-muted)]">Groups shown are the ones true on {formatDay(row.entryDate, true)}.</p>
           )}
         </div>
         <div className="flex flex-col gap-1.5">

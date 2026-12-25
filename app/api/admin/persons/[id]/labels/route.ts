@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { personLabels, relationshipLabels } from "@/lib/schema";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { requireAuth } from "@/lib/auth";
-import { dayBefore } from "@/lib/people";
+import { dayBefore, groupPath } from "@/lib/people";
+import { loadGroupMap } from "@/lib/people-db";
 
 type Ctx = { params: Promise<{ id: string }> };
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -18,6 +19,11 @@ export type PersonLabelSpan = {
 };
 
 async function spansFor(personId: number): Promise<PersonLabelSpan[]> {
+  const [groups, rows] = await Promise.all([loadGroupMap(), spansQuery(personId)]);
+  return rows.map((r) => ({ ...r, name: groupPath(groups, r.labelId) }));
+}
+
+function spansQuery(personId: number) {
   return db
     .select({
       id: personLabels.id,

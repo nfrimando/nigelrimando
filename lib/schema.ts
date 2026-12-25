@@ -1,4 +1,4 @@
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { CHARGE_ITEMS } from "./transports";
 import { LABEL_CATEGORIES } from "./people";
@@ -213,12 +213,17 @@ export const interactions = sqliteTable(
   ],
 );
 
-// Relationship label vocabulary ("Padel friend", "Family"), each in one broad category.
+// People groups ("College", "Accenture › Data team", "Padel"): where I know someone from, each in one
+// broad category. Nested via parent_id; a subgroup always has its parent's category (app-enforced).
+// DB view `label_ancestors` (label_id, ancestor_id, depth) lists each group with itself + every ancestor,
+// for rolling a team up to its company. Index idx_relationship_labels_parent on parent_id.
 export const relationshipLabels = sqliteTable("relationship_labels", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull().unique(),
-  // DB enforces: CHECK (category IN ('family','partner','friends','hobby','work','other'))
+  // DB enforces: CHECK (category IN ('family','partner','school','work','hobby','community','other'))
   category: text("category", { enum: LABEL_CATEGORIES }).notNull(),
+  // DB enforces: CHECK (parent_id IS NULL OR parent_id <> id). NULL = top-level group.
+  parentId: integer("parent_id").references((): AnySQLiteColumn => relationshipLabels.id),
   sortOrder: integer("sort_order").notNull().default(0),
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true), // retired labels keep history
   createdAt: integer("created_at")
@@ -233,7 +238,8 @@ export const relationshipLabels = sqliteTable("relationship_labels", {
 // DB enforces: CHECK (since IS NULL OR until IS NULL OR until >= since), and
 //   CREATE UNIQUE INDEX idx_person_labels_open ON person_labels(person_id, label_id) WHERE until IS NULL
 // (one open span per person + label; Drizzle doesn't model the partial index).
-// DB view `interaction_labels` joins each interaction to the labels true on its entry_date.
+// DB view `interaction_labels` joins each interaction to the labels true on its entry_date
+// (interaction_id, entry_date, person_id, sentiment, label_id, label, category, parent_id).
 export const personLabels = sqliteTable(
   "person_labels",
   {

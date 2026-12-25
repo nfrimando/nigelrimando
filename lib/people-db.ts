@@ -2,29 +2,49 @@
 import { db } from "@/lib/db";
 import { personLabels, relationshipLabels } from "@/lib/schema";
 import { asc, eq, sql } from "drizzle-orm";
-import { labelsAt } from "@/lib/people";
+import { groupPath, labelsAt, type GroupNode } from "@/lib/people";
 
+/** `name` is the group's full path ("Accenture › Data team"). */
 export type LabelTag = { labelId: number; name: string; category: string };
+
+/** All groups keyed by id, for building paths. */
+export async function loadGroupMap(): Promise<Map<number, GroupNode>> {
+  const rows = await db
+    .select({
+      id: relationshipLabels.id,
+      name: relationshipLabels.name,
+      category: relationshipLabels.category,
+      parentId: relationshipLabels.parentId,
+      sortOrder: relationshipLabels.sortOrder,
+    })
+    .from(relationshipLabels);
+  return new Map(rows.map((r) => [r.id, r]));
+}
 
 /** Labels true on each interaction's own date, keyed by interaction id (via the interaction_labels view). */
 export async function labelsForInteractionsBetween(from: string, to: string): Promise<Map<number, LabelTag[]>> {
-  const rows = await db.all<{ interactionId: number; labelId: number; name: string; category: string }>(sql`
+  const [groups, rows] = await Promise.all([loadGroupMap(), db.all<{ interactionId: number; labelId: number; name: string; category: string }>(sql`
     SELECT il.interaction_id AS interactionId, il.label_id AS labelId, il.label AS name, il.category
     FROM interaction_labels il
     JOIN relationship_labels l ON l.id = il.label_id
     WHERE il.entry_date >= ${from} AND il.entry_date <= ${to}
-    ORDER BY l.sort_order, l.name`);
+    ORDER BY l.sort_order, l.name`)]);
   const out = new Map<number, LabelTag[]>();
   for (const r of rows) {
     const list = out.get(r.interactionId) ?? [];
-    list.push({ labelId: r.labelId, name: r.name, category: r.category });
+    list.push({ labelId: r.labelId, name: groupPath(groups, r.labelId), category: r.category });
     out.set(r.interactionId, list);
   }
   return out;
 }
 
-/** Every label span, joined to its label, for all people (small table). */
+/** Every label span, joined to its group (name = full path), for all people (small table). */
 export async function loadAllSpans() {
+  const [groups, rows] = await Promise.all([loadGroupMap(), spansQuery()]);
+  return rows.map((r) => ({ ...r, name: groupPath(groups, r.labelId) }));
+}
+
+function spansQuery() {
   return db
     .select({
       id: personLabels.id,

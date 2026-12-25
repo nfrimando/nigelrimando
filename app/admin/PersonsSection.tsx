@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Person } from "@/lib/schema";
 import type { PersonWithMeta } from "@/app/api/admin/persons/route";
 import { LabelQueueSheet, ManageLabelsSheet, PersonLabelSheet, chip, useLabels } from "./people-ui";
+import { descendantIds, groupTree } from "@/lib/people";
 
 function Modal({
   title,
@@ -189,16 +190,23 @@ export default function PersonsSection() {
 
   const filtered = persons.filter((p) => {
     if (labelFilter === "none" && (p.labels.length > 0 || p.interactions === 0)) return false;
-    if (typeof labelFilter === "number" && !p.labels.some((l) => l.labelId === labelFilter)) return false;
+    if (typeof labelFilter === "number" && !p.labels.some((l) => l.labelId === labelFilter || descendantIds(labels, labelFilter).has(l.labelId)))
+      return false;
     if (!committedSearch) return true;
     const q = committedSearch.toLowerCase();
     return p.name.toLowerCase().includes(q) || (p.nickname ?? "").toLowerCase().includes(q);
   });
+  // People per group, rolled up: someone in "Accenture › Data team" also counts under "Accenture".
   const labelCounts = useMemo(() => {
+    const byId = new Map(labels.map((l) => [l.id, l]));
     const m = new Map<number, number>();
-    for (const p of persons) for (const l of p.labels) m.set(l.labelId, (m.get(l.labelId) ?? 0) + 1);
+    for (const p of persons) {
+      const ids = new Set<number>();
+      for (const l of p.labels) for (let g = byId.get(l.labelId); g; g = g.parentId != null ? byId.get(g.parentId) : undefined) ids.add(g.id);
+      for (const id of ids) m.set(id, (m.get(id) ?? 0) + 1);
+    }
     return m;
-  }, [persons]);
+  }, [persons, labels]);
   const unlabelled = persons.filter((p) => p.labels.length === 0 && p.interactions > 0).length;
   const afterLabels = () => {
     fetchPersons();
@@ -211,7 +219,7 @@ export default function PersonsSection() {
         <h2 className="text-sm font-medium text-[var(--text-muted)]">{persons.length} persons</h2>
         <div className="flex items-center gap-2">
         <button onClick={() => setShowManage(true)} className={cancelClass}>
-          Manage labels
+          Groups
         </button>
         <button
           onClick={() => { setShowAddModal(true); setAddName(""); setAddNickname(""); setAddImageUrl(""); setAddError(""); }}
@@ -239,19 +247,19 @@ export default function PersonsSection() {
           All
         </button>
         <button onClick={() => setLabelFilter(labelFilter === "none" ? null : "none")} className={`${chip(labelFilter === "none")} shrink-0`}>
-          Unlabelled <span className="opacity-60 font-mono">{unlabelled}</span>
+          No group <span className="opacity-60 font-mono">{unlabelled}</span>
         </button>
-        {labels
+        {groupTree(labels)
           .filter((l) => labelCounts.get(l.id))
           .map((l) => (
             <button key={l.id} onClick={() => setLabelFilter(labelFilter === l.id ? null : l.id)} className={`${chip(labelFilter === l.id)} shrink-0`}>
-              {l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
+              {l.depth ? "› " : ""}{l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
             </button>
           ))}
       </div>
       {labelFilter === "none" && unlabelled > 0 && (
         <button onClick={() => setShowQueue(true)} className="text-xs font-medium text-[var(--accent)] hover:underline mb-3">
-          Label them one by one (most-seen first) →
+          Group them one by one (most-seen first) →
         </button>
       )}
 
@@ -266,7 +274,7 @@ export default function PersonsSection() {
               <th className="pb-2 pr-4 hidden sm:table-cell">ID</th>
               <th className="pb-2 pr-4">Name</th>
               <th className="pb-2 pr-4">Nickname</th>
-              <th className="pb-2 pr-4">Labels</th>
+              <th className="pb-2 pr-4">Groups</th>
               <th className="pb-2 pr-4 hidden sm:table-cell">Image</th>
               <th className="pb-2"></th>
             </tr>
@@ -329,7 +337,7 @@ export default function PersonsSection() {
                         {person.labels.length ? (
                           <span className="text-[var(--text)]">{person.labels.map((l) => l.name).join(" · ")}</span>
                         ) : (
-                          <span className="text-[var(--accent)]">+ Label</span>
+                          <span className="text-[var(--accent)]">+ Group</span>
                         )}
                       </button>
                     </td>
