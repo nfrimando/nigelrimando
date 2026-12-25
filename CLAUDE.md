@@ -255,6 +255,16 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   heatmap, minutes per week, weekday/start-hour patterns, places, routes and charging cadence.
 - **Telegram bot:** still writes the old shape (`event_type`, `item`) and needs updating to the above.
 
+## Habits
+
+- **Tables:** `habits` (`key`, `value_type` = binary | scaled | count, `is_public`) → `habit_entries` (one row per
+  `date` + `habit_id`: `numeric_value`, `text_value` = free note). Logged in Admin via `HabitDaySheet`
+  (`app/admin/HabitEntriesSection.tsx`); public page `/journal/habits`, stats in `lib/habits.ts` (client-safe).
+- **Milk tea shops:** for `milktea` (id 14, a cup count), `text_value` is a JSON array of lowercase shops instead of a
+  note. `["chatime"]` = every cup that day came from Chatime; `["coco","chatime"]` = one shop per cup (unlisted cups
+  unknown). The API canonicalises it (`lib/habit-input.ts`) and `expandShops()` in `lib/habits.ts` is the only place that
+  rule is applied. Pre-2025-08-14 history (counts and shops) was backfilled from milk-tea expenses, excluding treats.
+
 ## Interactions & people groups
 
 Private: who I interacted with each day and its effect on my day. Names never appear on public pages; analysis

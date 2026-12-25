@@ -2,7 +2,7 @@
 // Dates are 'YYYY-MM-DD' strings in PH local time; parse them as local Dates (see CLAUDE.md).
 
 export type ValueType = "binary" | "scaled" | "count";
-export type Entry = { date: string; v: number };
+export type Entry = { date: string; v: number; t?: string | null };
 export type IconKind = "cup" | "moon" | "capsule" | "heart" | "people" | "dot";
 
 // ── Theme / copy per habit ──────────────────────────────────────────────────
@@ -322,4 +322,65 @@ export function yearMetricLabel(type: ValueType, unitPlural = "times"): string {
   if (type === "count") return `${unitPlural} per week`;
   if (type === "scaled") return "average score / 100";
   return "% of days done";
+}
+
+// ── Milk tea shops ──────────────────────────────────────────────────────────
+// For the `milktea` habit, habit_entries.text_value holds a JSON array of shops (lowercase):
+//   ["chatime"]                          → every cup that day came from Chatime
+//   ["macao imperial","chatime","coco"]  → one shop per cup (length ≤ count; missing cups = unknown)
+// Other habits keep text_value as a free-text note.
+
+export const SHOPS_HABIT_KEY = "milktea";
+
+/** Shops stored in text_value; [] for NULL, non-JSON or anything that isn't a string array. */
+export function parseShops(text: string | null | undefined): string[] {
+  if (!text) return [];
+  try {
+    const v: unknown = JSON.parse(text);
+    return Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && s.trim() !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Normalised array for storage: lowercase + trimmed, empties dropped, capped at the count,
+ *  and collapsed to a single shop when every cup came from the same place. */
+export function canonicalShops(shops: string[], count: number | null): string[] {
+  let out = shops.map((s) => s.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
+  if (count != null && count >= 0) out = out.slice(0, Math.max(1, Math.floor(count)));
+  if (out.length > 1 && out.every((s) => s === out[0])) out = [out[0]];
+  return out;
+}
+
+/** One entry per cup: a single shop covers every cup, otherwise listed cups first and null for unknown ones. */
+export function expandShops(shops: string[], count: number): (string | null)[] {
+  const n = Math.max(0, Math.floor(count));
+  if (shops.length === 1) return Array(n).fill(shops[0]);
+  return Array.from({ length: n }, (_, i) => shops[i] ?? null);
+}
+
+export function shopLabel(s: string): string {
+  return s.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+}
+
+export type ShopTally = { shop: string; cups: number };
+export type ShopBreakdown = { top: ShopTally[]; others: { shops: number; cups: number }; known: number; cups: number };
+
+/** Cups per shop for entries on/after `from` (inclusive; omit for all time). */
+export function shopBreakdown(entries: { date: string; v: number; t?: string | null }[], n = 6, from?: string): ShopBreakdown {
+  const tally = new Map<string, number>();
+  let cups = 0, known = 0;
+  for (const e of entries) {
+    if (from && e.date < from) continue;
+    if (!(e.v > 0)) continue;
+    cups += e.v;
+    for (const s of expandShops(parseShops(e.t), e.v)) {
+      if (s === null) continue;
+      known++;
+      tally.set(s, (tally.get(s) ?? 0) + 1);
+    }
+  }
+  const all = [...tally].map(([shop, c]) => ({ shop, cups: c })).sort((a, b) => b.cups - a.cups || a.shop.localeCompare(b.shop));
+  const rest = all.slice(n);
+  return { top: all.slice(0, n), others: { shops: rest.length, cups: rest.reduce((s, x) => s + x.cups, 0) }, known, cups };
 }

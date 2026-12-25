@@ -3,6 +3,7 @@ import { getIronSession } from "iron-session";
 import { cookies } from "next/headers";
 import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
+import { habitTextValue } from "@/lib/habit-input";
 import { habitEntries, habits } from "@/lib/schema";
 import { desc, eq, getTableColumns, like, or, sql } from "drizzle-orm";
 
@@ -62,13 +63,17 @@ export async function POST(req: NextRequest) {
   if (!date?.trim()) return NextResponse.json({ error: "Date is required" }, { status: 400 });
   if (!habitId) return NextResponse.json({ error: "Habit is required" }, { status: 400 });
 
+  const num = numericValue !== "" && numericValue != null ? Number(numericValue) : null;
+  const text = await habitTextValue(Number(habitId), num, textValue);
+  if ("error" in text) return NextResponse.json({ error: text.error }, { status: 400 });
+
   const [row] = await db
     .insert(habitEntries)
     .values({
       date: date.trim(),
       habitId: Number(habitId),
-      numericValue: numericValue !== "" && numericValue != null ? Number(numericValue) : null,
-      textValue: textValue?.trim() || null,
+      numericValue: num,
+      textValue: text.value,
     })
     .returning();
 

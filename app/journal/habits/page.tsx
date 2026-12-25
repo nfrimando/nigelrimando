@@ -16,6 +16,9 @@ import {
   fmtMonth,
   fmtNum,
   levelOf,
+  SHOPS_HABIT_KEY,
+  shopBreakdown,
+  shopLabel,
   themeFor,
   todayPH,
   yearMetric,
@@ -23,6 +26,7 @@ import {
   type Entry,
   type HabitStats,
   type HabitTheme,
+  type ShopBreakdown,
   type ValueType,
 } from "@/lib/habits";
 import HabitSelector from "./HabitSelector";
@@ -51,7 +55,7 @@ function cellStyle(lvl: number, rgb: string): React.CSSProperties {
 
 async function loadHistory(habitId: number): Promise<Entry[]> {
   const rows = await db
-    .select({ date: habitEntries.date, v: habitEntries.numericValue })
+    .select({ date: habitEntries.date, v: habitEntries.numericValue, t: habitEntries.textValue })
     .from(habitEntries)
     .where(eq(habitEntries.habitId, habitId))
     .orderBy(asc(habitEntries.date));
@@ -151,6 +155,10 @@ export default async function HabitsJournalPage({ searchParams }: { searchParams
           <Section title="Year over year" aside={<span>{yearMetricLabel(type, theme.unit?.[1])}</span>} delay={220}>
             <YearBars type={type} theme={theme} stats={stats} />
           </Section>
+        )}
+
+        {selected.key === SHOPS_HABIT_KEY && (
+          <ShopsSection theme={theme} all={shopBreakdown(history)} year={shopBreakdown(history, 6, addDays(today, -364))} />
         )}
 
         <Section title="When it happens" aside={<span>weekday × month, all years</span>} delay={240}>
@@ -681,6 +689,54 @@ function YearBars({ type, theme, stats }: { type: ValueType; theme: HabitTheme; 
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ── Milk tea shops ──────────────────────────────────────────────────────────
+
+function ShopsSection({ theme, all, year }: { theme: HabitTheme; all: ShopBreakdown; year: ShopBreakdown }) {
+  if (all.known === 0) return null;
+  const pct = all.cups ? Math.round((all.known / all.cups) * 100) : 0;
+  return (
+    <Section title="Where the cups come from" aside={<span>{pct}% of cups have a known shop</span>} delay={230}>
+      <div className="grid sm:grid-cols-2 gap-8">
+        <ShopBars title="All time" theme={theme} data={all} />
+        {year.known > 0 && <ShopBars title="Last 12 months" theme={theme} data={year} />}
+      </div>
+    </Section>
+  );
+}
+
+function ShopBars({ title, theme, data }: { title: string; theme: HabitTheme; data: ShopBreakdown }) {
+  const max = Math.max(...data.top.map((s) => s.cups), 1);
+  const share = (n: number) => `${Math.round((n / data.known) * 100)}%`;
+  return (
+    <div>
+      <p className="text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-widest mb-3">{title}</p>
+      <ul className="flex flex-col gap-2.5">
+        {data.top.map((s, i) => (
+          <li key={s.shop} data-tip={`${shopLabel(s.shop)} · ${s.cups.toLocaleString("en-US")} cups · ${share(s.cups)} of known`} className="cursor-default">
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span className={`truncate ${i === 0 ? "font-semibold text-[var(--text)]" : "text-[var(--text)]"}`}>{shopLabel(s.shop)}</span>
+              <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                {s.cups.toLocaleString("en-US")} · {share(s.cups)}
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 rounded-full bg-[var(--surface-alt)] overflow-hidden">
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${(s.cups / max) * 100}%`, backgroundColor: i === 0 ? theme.tint : `rgba(${theme.rgb},0.45)` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {data.others.shops > 0 && (
+        <p className="mt-3 text-[11px] text-[var(--text-muted)]">
+          + {data.others.shops} other {data.others.shops === 1 ? "shop" : "shops"} · {data.others.cups.toLocaleString("en-US")} cups
+        </p>
+      )}
     </div>
   );
 }

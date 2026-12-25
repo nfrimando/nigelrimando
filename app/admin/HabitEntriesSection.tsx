@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Habit, HabitEntry } from "@/lib/schema";
+import { SHOPS_HABIT_KEY, parseShops, shopLabel } from "@/lib/habits";
 import {
   Card,
   EmptyState,
@@ -12,6 +13,7 @@ import {
   Sheet,
   Skeleton,
   Spinner,
+  SuggestInput,
   formatDay,
   inputClass,
   primaryBtn,
@@ -56,6 +58,68 @@ export function entryText(habit: Pick<Habit, "valueType" | "label">, v: number |
   return `${habit.label} · ${v}`;
 }
 
+/** Readable shops for a milk tea entry's text_value ("Chatime", or "Coco, Chatime"). */
+export function shopsText(text: string | null | undefined): string {
+  return parseShops(text).map(shopLabel).join(", ");
+}
+
+/** Raw shop list from a draft (keeps blanks so per-cup inputs stay in place while typing). */
+function draftShops(notes: string): string[] {
+  if (!notes) return [];
+  try {
+    const v: unknown = JSON.parse(notes);
+    return Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : [];
+  } catch {
+    return [notes];
+  }
+}
+
+/**
+ * Milk tea shop picker. One shop = every cup came from there (the usual case);
+ * "Different shops" splits it into one input per cup. Emits the JSON array stored in text_value.
+ */
+function ShopsField({ notes, count, options, onChange }: { notes: string; count: number; options: string[]; onChange: (notes: string) => void }) {
+  const shops = draftShops(notes);
+  const split = shops.length > 1;
+  const emit = (list: string[]) => onChange(list.some((x) => x.trim()) ? JSON.stringify(list) : "");
+  const cups = Math.max(count, 1);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      {split ? (
+        Array.from({ length: Math.max(cups, 2) }, (_, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <span className="w-12 shrink-0 text-[11px] font-mono text-[var(--text-muted)]">Cup {i + 1}</span>
+            <div className="flex-1 min-w-0">
+              <SuggestInput
+                value={shops[i] ?? ""}
+                onChange={(v) => {
+                  const next = Array.from({ length: Math.max(cups, 2) }, (_, j) => shops[j] ?? "");
+                  next[i] = v;
+                  emit(next);
+                }}
+                options={options}
+                placeholder="Shop"
+              />
+            </div>
+          </div>
+        ))
+      ) : (
+        <SuggestInput value={shops[0] ?? ""} onChange={(v) => emit([v])} options={options} placeholder={count > 1 ? `Shop (all ${count} cups)` : "Shop"} />
+      )}
+      {(count > 1 || split) && (
+        <button
+          type="button"
+          onClick={() => (split ? emit([shops.find((x) => x.trim()) ?? ""]) : emit(Array.from({ length: cups }, () => shops[0] ?? "")))}
+          className="self-start min-h-9 text-xs font-medium text-[var(--accent)] hover:text-[var(--accent-hover)]"
+        >
+          {split ? "All from one shop" : "Different shops"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 type Draft = { value: string; notes: string; entryId?: number; original: { value: string; notes: string } };
 
 /**
@@ -73,6 +137,16 @@ export function HabitDaySheet({ date: initialDate, habits, onClose, onSaved }: {
   useEffect(() => {
     if (!habits) fetchHabitList().then(setAllHabits);
   }, [habits]);
+
+  const [shopOptions, setShopOptions] = useState<string[]>([]);
+  const hasShops = allHabits.some((h) => h.key === SHOPS_HABIT_KEY && h.isActive);
+  useEffect(() => {
+    if (!hasShops) return;
+    fetch("/api/admin/habit-entries/shops")
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setShopOptions)
+      .catch(() => {});
+  }, [hasShops]);
 
   useEffect(() => {
     let live = true;
@@ -244,7 +318,9 @@ export function HabitDaySheet({ date: initialDate, habits, onClose, onSaved }: {
                       </div>
                     )}
                   </div>
-                  {(d.value !== "" || d.notes) && (
+                  {h.key === SHOPS_HABIT_KEY ? (
+                    ((num ?? 0) > 0 || d.notes) && <ShopsField notes={d.notes} count={num ?? 0} options={shopOptions} onChange={(notes) => set(h.id, { notes })} />
+                  ) : (d.value !== "" || d.notes) && (
                     <input value={d.notes} onChange={(e) => set(h.id, { notes: e.target.value })} placeholder="Note (optional)" className={`${inputClass} min-h-9 py-1.5 text-xs`} />
                   )}
                 </li>
@@ -360,10 +436,11 @@ export default function HabitEntriesSection() {
                     <span className="flex flex-wrap gap-1.5">
                       {entries.map((e) => {
                         const h = habitById.get(e.habitId) ?? { valueType: "binary", label: e.habitLabel };
+                        const note = e.habitKey === SHOPS_HABIT_KEY ? shopsText(e.textValue) : e.textValue;
                         return (
-                          <span key={e.id} title={e.textValue ?? undefined} className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${entryTone(h, e.numericValue)}`}>
+                          <span key={e.id} title={note || undefined} className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${entryTone(h, e.numericValue)}`}>
                             {entryText({ ...h, label: e.habitLabel }, e.numericValue)}
-                            {e.textValue ? " ·✎" : ""}
+                            {note ? " ·✎" : ""}
                           </span>
                         );
                       })}

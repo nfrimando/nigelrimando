@@ -392,6 +392,8 @@ export const habitEntries = sqliteTable(
       .notNull()
       .references(() => habits.id),
     numericValue: real("numeric_value"), // 0, 0.5, 1, 2 etc.
+    // Free-text note, except for the `milktea` habit: a JSON array of lowercase shops. One shop = every cup;
+    // several = one per cup (unlisted cups unknown). See SHOPS_HABIT_KEY / expandShops in lib/habits.ts.
     textValue: text("text_value"),
     createdAt: integer("created_at")
       .notNull()
