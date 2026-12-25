@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
 
     const t = dayThoughts.filter((x) => x.date === date);
     if (t.length > 0) {
-      lines.push("### Thoughts during the day", "");
+      lines.push("### Jots during the day", "");
       for (const x of t) lines.push(`- ${x.type ? `[${x.type}] ` : ""}${x.thought.replace(/\n+/g, " ")}`);
       lines.push("");
     }

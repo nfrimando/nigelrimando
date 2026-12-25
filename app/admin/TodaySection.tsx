@@ -5,9 +5,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import type { Habit, JournalAnswer, JournalQuestion } from "@/lib/schema";
+import type { Habit, JournalAnswer, JournalQuestion, Thought } from "@/lib/schema";
 import { NavIcon, tabHref } from "./AdminFrame";
-import { ThoughtSheet } from "./ThoughtsSection";
+import { JotSheet } from "./journal/JotSheet";
 import { ExpenseSheet } from "./ExpensesSection";
 import { HabitDaySheet, entryText, entryTone, fetchEntriesFor, fetchHabitList, type EntryRow } from "./HabitEntriesSection";
 import { NewTripSheet } from "./TransportsSection";
@@ -16,15 +16,14 @@ import { NewWorkoutSheet, type WorkoutSummary } from "./WorkoutsSection";
 import { Card, Spinner, formatDay, iconBtn, labelClass, peso, relativeDay, shiftDay, todayPH, useFeedback } from "./ui";
 
 type DayContext = {
-  thoughts: { id: number; thought: string; type: string | null }[];
   interactions: { id: number; personName: string | null; personNickname: string | null; note: string | null; sentiment: number | null; labels: string[] }[];
   gymSets: number;
   padelSets: number;
   trips: number;
   expenses: { count: number; total: number };
 };
-type JournalDay = { questions: JournalQuestion[]; answers: JournalAnswer[]; context: DayContext };
-type Quick = "thought" | "expense" | "trip" | "people" | "habits" | "workout" | null;
+type JournalDay = { questions: JournalQuestion[]; answers: JournalAnswer[]; jots: Thought[]; context: DayContext };
+type Quick = "jot" | "expense" | "trip" | "people" | "habits" | "workout" | null;
 
 const sentimentDot = (s: number | null) =>
   s == null ? "bg-[var(--border)]" : s > 0 ? "bg-[var(--success)]" : s < 0 ? "bg-[var(--warm)]" : "bg-[var(--text-muted)]/50";
@@ -112,6 +111,7 @@ export default function TodaySection() {
   };
 
   const c = day?.context;
+  const jots = day?.jots ?? [];
   const activeHabits = habits.filter((h) => h.isActive);
   const habitById = new Map(habits.map((h) => [h.id, h]));
 
@@ -151,7 +151,7 @@ export default function TodaySection() {
 
       {/* Journal */}
       <Link
-        href="/admin/journal"
+        href={`/admin/journal?date=${date}`}
         className={`flex items-center gap-3 rounded-[20px] px-4 py-4 transition-colors duration-200 ${
           journalStatus === "complete" ? "bg-[var(--success)]/10 border border-[var(--success)]/25" : "bg-[var(--accent)] text-white shadow-sm hover:bg-[var(--accent-hover)]"
         }`}
@@ -255,17 +255,17 @@ export default function TodaySection() {
 
         <div className="sm:col-span-2">
           <Tile
-            icon="Thoughts"
-            title="Thoughts"
-            value={c ? (c.thoughts.length ? `${c.thoughts.length} captured` : "None yet") : "—"}
-            href={tabHref("Thoughts")}
-            onAdd={() => setQuick("thought")}
-            addLabel="New thought"
-            empty={!c?.thoughts.length}
+            icon="jot"
+            title="Jots"
+            value={day ? (jots.length ? `${jots.length} captured` : "None yet") : "—"}
+            href={`/admin/journal?date=${date}`}
+            onAdd={() => setQuick("jot")}
+            addLabel="New jot"
+            empty={!jots.length}
           >
-            {c && c.thoughts.length > 0 && (
+            {jots.length > 0 && (
               <ul className="flex flex-col gap-2">
-                {c.thoughts.slice(-3).map((t) => (
+                {jots.slice(-3).map((t) => (
                   <li key={t.id} className="text-sm text-[var(--text)] leading-relaxed line-clamp-3 border-l-2 border-[var(--border)] pl-3">
                     {t.thought}
                   </li>
@@ -276,7 +276,7 @@ export default function TodaySection() {
         </div>
       </div>
 
-      {quick === "thought" && <ThoughtSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={() => saved("Thought added")} />}
+      {quick === "jot" && <JotSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={() => saved("Jot added")} />}
       {quick === "expense" && <ExpenseSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={(r) => saved(`Added ${peso(r.amount)}`)} />}
       {quick === "trip" && <NewTripSheet date={date} onClose={() => setQuick(null)} onSaved={() => saved("Trip added")} />}
       {quick === "people" && <LogInteractionsSheet date={date} onClose={() => setQuick(null)} onSaved={() => saved("Logged")} />}

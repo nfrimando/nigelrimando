@@ -1,14 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import AdminFrame, { ALL_TABS, isDailyTab, rememberLogTab, type Tab } from "./AdminFrame";
 import TodaySection from "./TodaySection";
 import ExercisesSection from "./ExercisesSection";
 import WorkoutsSection from "./WorkoutsSection";
 import PadelSection from "./PadelSection";
 import PersonsSection from "./PersonsSection";
-import ThoughtsSection from "./ThoughtsSection";
 import InteractionsSection from "./InteractionsSection";
 import TransportsSection from "./TransportsSection";
 import ExpensesSection from "./ExpensesSection";
@@ -26,8 +25,15 @@ function resolveTab(t: string | null): Tab {
 }
 
 export default function AdminShell() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const tab = resolveTab(searchParams.get("tab"));
+  const rawTab = searchParams.get("tab");
+  const tab = resolveTab(rawTab);
+
+  // Thoughts became jots inside the Journal; old links land on its search.
+  useEffect(() => {
+    if (rawTab === "Thoughts") router.replace("/admin/journal?view=browse");
+  }, [rawTab, router]);
 
   useEffect(() => {
     if (isDailyTab(tab)) rememberLogTab(tab);
@@ -42,7 +48,6 @@ export default function AdminShell() {
         {tab === "Padel" && <PadelSection />}
         {tab === "Transports" && <TransportsSection />}
         {tab === "Interactions" && <InteractionsSection />}
-        {tab === "Thoughts" && <ThoughtsSection />}
         {tab === "Expenses" && <ExpensesSection />}
         {tab === "Habit Entries" && <HabitEntriesSection />}
         {tab === "Exercises" && <ExercisesSection />}

@@ -52,10 +52,10 @@ export async function GET(
     )
     .orderBy(asc(journalQuestions.sortOrder), asc(journalQuestions.id));
 
-  const [dayThoughts, interactionRows, [setCount], [padelCount], [tripCount], [expenseTotal], dayLabels] =
+  const [dayJots, interactionRows, [setCount], [padelCount], [tripCount], [expenseTotal], dayLabels] =
     await Promise.all([
       db
-        .select({ id: thoughts.id, thought: thoughts.thought, type: thoughts.type })
+        .select()
         .from(thoughts)
         .where(eq(thoughts.entryDate, date))
         .orderBy(asc(thoughts.createdAt)),
@@ -92,8 +92,9 @@ export async function GET(
     date,
     questions,
     answers,
+    // Jots: spontaneous notes captured during the day (stored in `thoughts`).
+    jots: dayJots,
     context: {
-      thoughts: dayThoughts,
       interactions: dayInteractions,
       gymSets: setCount.n,
       padelSets: padelCount.n,

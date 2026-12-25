@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Sheet, labelClass } from "./ui";
 
-export const DAILY_TABS = ["Workouts", "Padel", "Transports", "Interactions", "Thoughts", "Expenses", "Habit Entries"] as const;
+export const DAILY_TABS = ["Workouts", "Padel", "Transports", "Interactions", "Expenses", "Habit Entries"] as const;
 export const SETUP_TABS = ["Exercises", "Persons", "Habits", "Journal Questions"] as const;
 export const ALL_TABS = ["Today", ...DAILY_TABS, ...SETUP_TABS] as const;
 export type Tab = (typeof ALL_TABS)[number];
@@ -90,7 +90,7 @@ const P: Record<string, ReactNode> = {
       <path d="M13 4.6a2.6 2.6 0 0 1 0 4.9M14.5 12.2c1.4.5 2.3 1.7 2.75 3.8" />
     </>
   ),
-  Thoughts: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5V13A2.5 2.5 0 0 1 4 10.5v-5Z" />,
+  jot: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5V13A2.5 2.5 0 0 1 4 10.5v-5Z" />,
   Expenses: (
     <>
       <rect x="2.75" y="5" width="14.5" height="10" rx="2.5" />

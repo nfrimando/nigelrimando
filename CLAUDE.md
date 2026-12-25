@@ -168,7 +168,7 @@ Live on homepage (`#stream`). A horizontally scrollable feed of mixed content, s
 **Architecture:**
 - `lib/content-stream.ts` — `ContentItem` union type + `getContentStream()` aggregator
 - `lib/sources/medium.ts` — fetches `https://medium.com/feed/@nfrimando` via RSS (ISR, revalidates daily). Extracts title, url, pubDate, excerpt (stripped HTML), and `thumbnailUrl` (first `cdn-images` src from `content:encoded`)
-- `lib/sources/thoughts.ts` — stub for now; will query `thoughts` DB table filtered by `published: true`
+- `lib/sources/thoughts.ts` — stub, never wired. The `thoughts` table now holds private journal jots; don't publish them
 
 **ContentItem type:**
 ```ts
@@ -296,9 +296,17 @@ Private nightly "interview" journal. Raw material for future LLM narration/analy
   = retired when off. Answered questions can't be deleted, only deactivated.
 - **Status:** a day is *complete* when every active required question is answered, else *partial*.
   Derived on read — there's no per-day table.
-- **Separate from `thoughts`:** thoughts are in-the-moment captures; the journal page shows the day's
-  thoughts/interactions/workouts as context. `GET /api/admin/journal/export?from&to` returns Markdown
-  merging journal answers + thoughts + interactions by date, for pasting into an LLM.
+- **Jots:** spontaneous, in-the-moment notes, stored in the `thoughts` table (name kept so the Telegram bot keeps
+  working). A journal day = nightly answers + that day's jots. Add/edit via `JotSheet`
+  (`app/admin/journal/JotSheet.tsx`) from the day view or Today. New jots have no `type`; old ones keep theirs as a tag.
+  There is no Thoughts tab anymore (`/admin?tab=Thoughts` redirects to Journal → Browse).
+- **History (migrated 2026-12-25):** the old `thoughts` daily rows were moved into `journal_answers`. Mood −2…+2 became the
+  `mood` question (id 1) as +3 (→1–5). `note` and untyped one-liners became the retired "Today in one line" question
+  (id 2). Both carry `[migrated from thoughts…]` in `prompt_snapshot`. The untouched original table is
+  `thoughts_archive_20261225`.
+- **Views:** `/admin/journal` has Day | Browse (`?view=browse`). Browse searches answers + jots across all days
+  (`GET /api/admin/journal/entries?q&before&days`, paged by date). `GET /api/admin/journal/export?from&to` returns
+  Markdown merging answers + jots + interactions by date, for pasting into an LLM.
 
 ## Admin UI
 
@@ -310,8 +318,8 @@ Every private page (`/admin`, the two editors, `/admin/journal`, `/admin/analysi
   default is **Today** and the old names "Sets" / "Padel Sets" still map. `app/admin/layout.tsx` sets the viewport
   (`viewport-fit=cover`), noindex and the feedback provider. The workout and padel editors are full-screen with
   `EditorHeader` (no bottom bar).
-- **Today** (`TodaySection.tsx`): step through days; tiles for people, habits, gym, padel, trips, spend and thoughts,
-  each with a quick-add sheet. Those sheets are exported from their sections (`ThoughtSheet`, `ExpenseSheet`,
+- **Today** (`TodaySection.tsx`): step through days; a Journal banner plus tiles for people, habits, gym, padel, trips,
+  spend and jots, each with a quick-add sheet. Those sheets are exported from their sections (`JotSheet`, `ExpenseSheet`,
   `NewTripSheet`, `LogInteractionsSheet`, `HabitDaySheet`, `NewWorkoutSheet`). Reuse them; don't duplicate forms.
 - **Primitives** live in `app/admin/ui.tsx` and nowhere else: `PageHeader`, `Card`, `List`/`ListRow`, `DateHeading`,
   `Field`, `Segmented`, `Switch`, `Stepper`, `SearchField` + `useDebounced`, `Skeleton`, `EmptyState`, `Pager`,
@@ -378,7 +386,7 @@ lib/
   content-stream.ts          ← Medium + thoughts aggregator
   sources/
     medium.ts                ← RSS parser (live)
-    thoughts.ts              ← stub (will query thoughts table)
+    thoughts.ts              ← stub, never wired (jots are private; don't publish them)
 
 # Environment Variables
 
