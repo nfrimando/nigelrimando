@@ -49,5 +49,12 @@
   .admin-app textarea { font-size: 16px; }
 }
 .admin-app { -webkit-tap-highlight-color: transparent; }
+
+/* ── Habits journal (public): one rise-in, staggered via animation-delay ── */
+@keyframes habit-rise { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+.habit-rise { animation: habit-rise 220ms ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .habit-rise { animation: none; }
+}
 .scrollbar-none::-webkit-scrollbar { display: none; }
 .scrollbar-none { scrollbar-width: none; }
