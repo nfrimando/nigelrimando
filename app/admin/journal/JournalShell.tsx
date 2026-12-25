@@ -57,6 +57,7 @@ type DayContext = {
     personNickname: string | null;
     note: string | null;
     sentiment: number | null;
+    labels: string[];
   }[];
   gymSets: number;
   padelSets: number;
@@ -762,6 +763,9 @@ export default function JournalShell() {
                         {ctx.interactions.map((i) => (
                           <li key={i.id} className="text-[var(--text)]">
                             <span className="font-medium">{i.personNickname || i.personName || "Unknown"}</span>
+                            {i.labels.length > 0 && (
+                              <span className="text-xs text-[var(--text-muted)] ml-1.5">{i.labels.join(" · ")}</span>
+                            )}
                             {i.note && <span className="text-[var(--text-muted)]"> — {i.note}</span>}
                           </li>
                         ))}

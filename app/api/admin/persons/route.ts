@@ -1,24 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
-import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
-import { persons } from "@/lib/schema";
-import { asc } from "drizzle-orm";
+import { persons, type Person } from "@/lib/schema";
+import { asc, sql } from "drizzle-orm";
+import { requireAuth, todayPH } from "@/lib/auth";
+import { currentLabelsByPerson, type LabelTag } from "@/lib/people-db";
 
-async function requireAuth() {
-  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.isLoggedIn) return null;
-  return session;
-}
+export type PersonWithMeta = Person & {
+  labels: LabelTag[];
+  interactions: number;
+  lastInteraction: string | null;
+  /** Interactions in the last 30 days, for "recent" pickers. */
+  recent: number;
+};
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   if (!(await requireAuth())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const data = await db.select().from(persons).orderBy(asc(persons.name));
-  return NextResponse.json(data);
+  if (new URL(req.url).searchParams.get("with") !== "meta") return NextResponse.json(data);
+
+  const today = todayPH();
+  const [labels, counts] = await Promise.all([
+    currentLabelsByPerson(today),
+    db.all<{ personId: number; n: number; last: string; recent: number }>(sql`
+      SELECT person_id AS personId, COUNT(*) AS n, MAX(entry_date) AS last,
+        SUM(entry_date >= date(${today}, '-30 days')) AS recent
+      FROM interactions WHERE person_id IS NOT NULL GROUP BY person_id`),
+  ]);
+  const byId = new Map(counts.map((c) => [c.personId, c]));
+  return NextResponse.json(
+    data.map((p) => ({
+      ...p,
+      labels: labels.get(p.id) ?? [],
+      interactions: byId.get(p.id)?.n ?? 0,
+      lastInteraction: byId.get(p.id)?.last ?? null,
+      recent: byId.get(p.id)?.recent ?? 0,
+    })) satisfies PersonWithMeta[],
+  );
 }
 
 export async function POST(req: NextRequest) {

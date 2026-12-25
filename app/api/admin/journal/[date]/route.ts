@@ -15,6 +15,7 @@ import {
   transports,
 } from "@/lib/schema";
 import { and, asc, count, eq, inArray, or, sql, sum } from "drizzle-orm";
+import { labelsForInteractionsBetween } from "@/lib/people-db";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -51,7 +52,7 @@ export async function GET(
     )
     .orderBy(asc(journalQuestions.sortOrder), asc(journalQuestions.id));
 
-  const [dayThoughts, dayInteractions, [setCount], [padelCount], [tripCount], [expenseTotal]] =
+  const [dayThoughts, interactionRows, [setCount], [padelCount], [tripCount], [expenseTotal], dayLabels] =
     await Promise.all([
       db
         .select({ id: thoughts.id, thought: thoughts.thought, type: thoughts.type })
@@ -80,7 +81,12 @@ export async function GET(
         .select({ n: count(), total: sum(expenses.amount) })
         .from(expenses)
         .where(eq(expenses.date, date)),
+      labelsForInteractionsBetween(date, date),
     ]);
+  const dayInteractions = interactionRows.map((i) => ({
+    ...i,
+    labels: (dayLabels.get(i.id) ?? []).map((l) => l.name),
+  }));
 
   return NextResponse.json({
     date,

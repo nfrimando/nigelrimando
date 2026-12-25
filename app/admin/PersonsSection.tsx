@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Person } from "@/lib/schema";
+import type { PersonWithMeta } from "@/app/api/admin/persons/route";
+import { LabelQueueSheet, ManageLabelsSheet, PersonLabelSheet, chip, useLabels } from "./people-ui";
 
 function Modal({
   title,
@@ -53,7 +55,12 @@ type EditState = {
 };
 
 export default function PersonsSection() {
-  const [persons, setPersons] = useState<Person[]>([]);
+  const [persons, setPersons] = useState<PersonWithMeta[]>([]);
+  const { labels, reload: reloadLabels } = useLabels();
+  const [labelFilter, setLabelFilter] = useState<number | "none" | null>(null);
+  const [labelPerson, setLabelPerson] = useState<PersonWithMeta | null>(null);
+  const [showManage, setShowManage] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [deleteError, setDeleteError] = useState<{ id: number; message: string } | null>(null);
   const [search, setSearch] = useState("");
@@ -74,7 +81,7 @@ export default function PersonsSection() {
   async function fetchPersons() {
     setFetching(true);
     try {
-      const res = await fetch("/api/admin/persons");
+      const res = await fetch("/api/admin/persons?with=meta");
       const json = await res.json();
       setPersons(json);
     } finally {
@@ -83,6 +90,7 @@ export default function PersonsSection() {
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
     fetchPersons();
   }, []);
 
@@ -127,7 +135,7 @@ export default function PersonsSection() {
   async function saveEdit(id: number) {
     if (!editState.name.trim()) return;
     const originalPerson = persons.find((p) => p.id === id)!;
-    const optimistic: Person = {
+    const optimistic: PersonWithMeta = {
       ...originalPerson,
       name: editState.name.trim(),
       nickname: editState.nickname.trim() || null,
@@ -148,7 +156,7 @@ export default function PersonsSection() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setPersons((prev) => prev.map((p) => (p.id === id ? updated : p)));
+        setPersons((prev) => prev.map((p) => (p.id === id ? { ...p, ...(updated as Person) } : p)));
       } else {
         setPersons((prev) => prev.map((p) => (p.id === id ? originalPerson : p)));
         setEditingId(id);
@@ -179,26 +187,39 @@ export default function PersonsSection() {
     }
   }
 
-  const filtered = committedSearch
-    ? persons.filter((p) => {
-        const q = committedSearch.toLowerCase();
-        return (
-          p.name.toLowerCase().includes(q) ||
-          (p.nickname ?? "").toLowerCase().includes(q)
-        );
-      })
-    : persons;
+  const filtered = persons.filter((p) => {
+    if (labelFilter === "none" && (p.labels.length > 0 || p.interactions === 0)) return false;
+    if (typeof labelFilter === "number" && !p.labels.some((l) => l.labelId === labelFilter)) return false;
+    if (!committedSearch) return true;
+    const q = committedSearch.toLowerCase();
+    return p.name.toLowerCase().includes(q) || (p.nickname ?? "").toLowerCase().includes(q);
+  });
+  const labelCounts = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const p of persons) for (const l of p.labels) m.set(l.labelId, (m.get(l.labelId) ?? 0) + 1);
+    return m;
+  }, [persons]);
+  const unlabelled = persons.filter((p) => p.labels.length === 0 && p.interactions > 0).length;
+  const afterLabels = () => {
+    fetchPersons();
+    reloadLabels();
+  };
 
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-sm font-medium text-[var(--text-muted)]">{persons.length} persons</h2>
+        <div className="flex items-center gap-2">
+        <button onClick={() => setShowManage(true)} className={cancelClass}>
+          Manage labels
+        </button>
         <button
           onClick={() => { setShowAddModal(true); setAddName(""); setAddNickname(""); setAddImageUrl(""); setAddError(""); }}
           className={submitClass}
         >
           + Add Person
         </button>
+        </div>
       </div>
 
       {saveError && <p className="text-sm text-red-500 mb-3">{saveError}</p>}
@@ -213,6 +234,27 @@ export default function PersonsSection() {
         />
       </div>
 
+      <div className="flex gap-1.5 overflow-x-auto scrollbar-none mb-3 -mx-1 px-1">
+        <button onClick={() => setLabelFilter(null)} className={`${chip(labelFilter === null)} shrink-0`}>
+          All
+        </button>
+        <button onClick={() => setLabelFilter(labelFilter === "none" ? null : "none")} className={`${chip(labelFilter === "none")} shrink-0`}>
+          Unlabelled <span className="opacity-60 font-mono">{unlabelled}</span>
+        </button>
+        {labels
+          .filter((l) => labelCounts.get(l.id))
+          .map((l) => (
+            <button key={l.id} onClick={() => setLabelFilter(labelFilter === l.id ? null : l.id)} className={`${chip(labelFilter === l.id)} shrink-0`}>
+              {l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
+            </button>
+          ))}
+      </div>
+      {labelFilter === "none" && unlabelled > 0 && (
+        <button onClick={() => setShowQueue(true)} className="text-xs font-medium text-[var(--accent)] hover:underline mb-3">
+          Label them one by one (most-seen first) →
+        </button>
+      )}
+
       {fetching ? (
         <p className="text-sm text-[var(--text-muted)]">Loading…</p>
       ) : filtered.length === 0 ? (
@@ -221,17 +263,18 @@ export default function PersonsSection() {
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wide text-[var(--text-muted)] border-b border-[var(--border)]">
-              <th className="pb-2 pr-4">ID</th>
+              <th className="pb-2 pr-4 hidden sm:table-cell">ID</th>
               <th className="pb-2 pr-4">Name</th>
               <th className="pb-2 pr-4">Nickname</th>
-              <th className="pb-2 pr-4">Image</th>
+              <th className="pb-2 pr-4">Labels</th>
+              <th className="pb-2 pr-4 hidden sm:table-cell">Image</th>
               <th className="pb-2"></th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((person) => (
               <tr key={person.id} className="border-b border-[var(--border)] hover:bg-[var(--surface-alt)] transition-colors cursor-pointer" onClick={() => editingId !== person.id && startEdit(person)}>
-                <td className="py-2 pr-4 text-[var(--text-muted)] font-mono text-xs">{person.id}</td>
+                <td className="py-2 pr-4 text-[var(--text-muted)] font-mono text-xs hidden sm:table-cell">{person.id}</td>
 
                 {editingId === person.id ? (
                   <>
@@ -259,7 +302,8 @@ export default function PersonsSection() {
                         }}
                       />
                     </td>
-                    <td className="py-0 pr-2">
+                    <td className="py-0 pr-2" />
+                    <td className="py-0 pr-2 hidden sm:table-cell">
                       <input
                         className={inlineInputClass}
                         placeholder="https://…"
@@ -276,7 +320,20 @@ export default function PersonsSection() {
                   <>
                     <td className="py-2 pr-4">{person.name}</td>
                     <td className="py-2 pr-4 text-[var(--text-muted)]">{person.nickname ?? "—"}</td>
-                    <td className="py-2 pr-4">
+                    <td className="py-2 pr-4" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => setLabelPerson(person)}
+                        className="text-left text-xs hover:underline"
+                        title={person.interactions ? `${person.interactions} interactions` : undefined}
+                      >
+                        {person.labels.length ? (
+                          <span className="text-[var(--text)]">{person.labels.map((l) => l.name).join(" · ")}</span>
+                        ) : (
+                          <span className="text-[var(--accent)]">+ Label</span>
+                        )}
+                      </button>
+                    </td>
+                    <td className="py-2 pr-4 hidden sm:table-cell">
                       {person.imageUrl ? (
                         <img src={person.imageUrl} alt={person.name} className="w-7 h-7 rounded-full object-cover" />
                       ) : (
@@ -307,6 +364,17 @@ export default function PersonsSection() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {labelPerson && <PersonLabelSheet person={labelPerson} onClose={() => setLabelPerson(null)} onChanged={afterLabels} />}
+      {showManage && <ManageLabelsSheet onClose={() => setShowManage(false)} onChanged={afterLabels} />}
+      {showQueue && (
+        <LabelQueueSheet
+          onClose={() => {
+            setShowQueue(false);
+            afterLabels();
+          }}
+        />
       )}
 
       {showAddModal && (

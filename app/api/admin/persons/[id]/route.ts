@@ -3,8 +3,8 @@ import { getIronSession } from "iron-session";
 import { cookies } from "next/headers";
 import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
-import { persons } from "@/lib/schema";
-import { eq } from "drizzle-orm";
+import { interactions, personLabels, persons } from "@/lib/schema";
+import { count, eq } from "drizzle-orm";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -44,9 +44,21 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   }
 
   const { id } = await params;
+  const personId = Number(id);
+
+  const [[used], [labelled]] = await Promise.all([
+    db.select({ n: count() }).from(interactions).where(eq(interactions.personId, personId)),
+    db.select({ n: count() }).from(personLabels).where(eq(personLabels.personId, personId)),
+  ]);
+  if (used.n > 0 || labelled.n > 0) {
+    return NextResponse.json(
+      { error: `Cannot delete — this person has ${used.n} interaction(s) and ${labelled.n} label(s).` },
+      { status: 409 },
+    );
+  }
 
   try {
-    await db.delete(persons).where(eq(persons.id, Number(id)));
+    await db.delete(persons).where(eq(persons.id, personId));
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json(

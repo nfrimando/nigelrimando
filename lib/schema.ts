@@ -1,6 +1,7 @@
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { CHARGE_ITEMS } from "./transports";
+import { LABEL_CATEGORIES } from "./people";
 
 // Normalized muscle groups (app-level convention; not enforced in the DB).
 export const MUSCLE_GROUPS = [
@@ -192,9 +193,13 @@ export const interactions = sqliteTable(
     id: integer("id").primaryKey({ autoIncrement: true }),
     entryDate: text("entry_date").notNull(),
     personId: integer("person_id").references(() => persons.id),
-    rank: integer("rank"),
+    rank: integer("rank"), // legacy daily top-5 ordering; no longer written by the admin
     note: text("note"),
-    sentiment: integer("sentiment"),
+    sentiment: integer("sentiment"), // -2..2 (app-enforced, no DB CHECK); NULL = not rated
+    // DB enforces: CHECK (source IN ('telegram','webapp','import'))
+    source: text("source", { enum: ["telegram", "webapp", "import"] })
+      .notNull()
+      .default("webapp"),
     createdAt: integer("created_at")
       .notNull()
       .default(sql`(unixepoch())`),
@@ -207,6 +212,52 @@ export const interactions = sqliteTable(
     index("idx_interactions_person_id").on(t.personId),
   ],
 );
+
+// Relationship label vocabulary ("Padel friend", "Family"), each in one broad category.
+export const relationshipLabels = sqliteTable("relationship_labels", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().unique(),
+  // DB enforces: CHECK (category IN ('family','partner','friends','hobby','work','other'))
+  category: text("category", { enum: LABEL_CATEGORIES }).notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true), // retired labels keep history
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+// A label held by a person over a span of dates. since NULL = always; until NULL = still true.
+// DB enforces: CHECK (since IS NULL OR until IS NULL OR until >= since), and
+//   CREATE UNIQUE INDEX idx_person_labels_open ON person_labels(person_id, label_id) WHERE until IS NULL
+// (one open span per person + label; Drizzle doesn't model the partial index).
+// DB view `interaction_labels` joins each interaction to the labels true on its entry_date.
+export const personLabels = sqliteTable(
+  "person_labels",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    personId: integer("person_id")
+      .notNull()
+      .references(() => persons.id),
+    labelId: integer("label_id")
+      .notNull()
+      .references(() => relationshipLabels.id),
+    since: text("since"), // 'YYYY-MM-DD', first day it applied
+    until: text("until"), // 'YYYY-MM-DD', last day it applied
+    createdAt: integer("created_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at")
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => [index("idx_person_labels_person").on(t.personId)],
+);
+
+export type RelationshipLabel = typeof relationshipLabels.$inferSelect;
+export type PersonLabel = typeof personLabels.$inferSelect;
 
 export type Thought = typeof thoughts.$inferSelect;
 export type NewThought = typeof thoughts.$inferInsert;

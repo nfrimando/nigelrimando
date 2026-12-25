@@ -5,6 +5,7 @@ import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { interactions, journalAnswers, journalQuestions, persons, thoughts } from "@/lib/schema";
 import { and, asc, eq, gte, lte } from "drizzle-orm";
+import { labelsForInteractionsBetween } from "@/lib/people-db";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "from and to must be YYYY-MM-DD" }, { status: 400 });
   }
 
-  const [answers, dayThoughts, dayInteractions] = await Promise.all([
+  const [answers, dayThoughts, dayInteractions, labels] = await Promise.all([
     db
       .select({
         date: journalAnswers.date,
@@ -58,6 +59,7 @@ export async function GET(req: NextRequest) {
       .orderBy(asc(thoughts.entryDate), asc(thoughts.createdAt)),
     db
       .select({
+        id: interactions.id,
         date: interactions.entryDate,
         personName: persons.name,
         note: interactions.note,
@@ -67,6 +69,7 @@ export async function GET(req: NextRequest) {
       .leftJoin(persons, eq(interactions.personId, persons.id))
       .where(and(gte(interactions.entryDate, from), lte(interactions.entryDate, to)))
       .orderBy(asc(interactions.entryDate), asc(interactions.rank)),
+    labelsForInteractionsBetween(from, to),
   ]);
 
   const dates = [
@@ -103,7 +106,9 @@ export async function GET(req: NextRequest) {
       for (const x of i) {
         const sentiment =
           x.sentiment != null ? ` (sentiment ${x.sentiment > 0 ? "+" : ""}${x.sentiment})` : "";
-        lines.push(`- ${x.personName ?? "Unknown"}${sentiment}${x.note ? `: ${x.note}` : ""}`);
+        const tags = (labels.get(x.id) ?? []).map((l) => l.name);
+        const tagText = tags.length ? ` [${tags.join(", ")}]` : "";
+        lines.push(`- ${x.personName ?? "Unknown"}${tagText}${sentiment}${x.note ? `: ${x.note}` : ""}`);
       }
       lines.push("");
     }

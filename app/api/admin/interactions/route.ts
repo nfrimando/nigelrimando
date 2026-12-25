@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getIronSession } from "iron-session";
-import { cookies } from "next/headers";
-import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { interactions, persons } from "@/lib/schema";
-import { and, desc, eq, gte, like, lte, min, or, sql } from "drizzle-orm";
-
-async function requireAuth() {
-  const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.isLoggedIn) return null;
-  return session;
-}
+import { and, desc, eq, gte, lte, min } from "drizzle-orm";
+import { requireAuth } from "@/lib/auth";
+import { parseInteraction } from "@/lib/interaction-input";
+import { labelsForInteractionsBetween, type LabelTag } from "@/lib/people-db";
 
 const selectedFields = {
   id: interactions.id,
@@ -18,102 +12,68 @@ const selectedFields = {
   personId: interactions.personId,
   personName: persons.name,
   personNickname: persons.nickname,
-  rank: interactions.rank,
+  personImageUrl: persons.imageUrl,
   note: interactions.note,
   sentiment: interactions.sentiment,
   createdAt: interactions.createdAt,
-  updatedAt: interactions.updatedAt,
 };
 
+export type InteractionRow = {
+  id: number;
+  entryDate: string;
+  personId: number | null;
+  personName: string | null;
+  personNickname: string | null;
+  personImageUrl: string | null;
+  note: string | null;
+  sentiment: number | null;
+  createdAt: number;
+  /** Labels the person held on entryDate. */
+  labels: LabelTag[];
+};
+
+const isDate = (v: string | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** Every interaction in [from, to] (no pagination) plus the earliest date on record. */
 export async function GET(req: NextRequest) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { searchParams } = new URL(req.url);
-  const q = searchParams.get("q")?.trim() ?? "";
   const from = searchParams.get("from")?.trim();
   const to = searchParams.get("to")?.trim();
+  if (!isDate(from) || !isDate(to)) return NextResponse.json({ error: "from and to are required (YYYY-MM-DD)" }, { status: 400 });
 
-  const searchCondition = q
-    ? or(
-        like(interactions.entryDate, `%${q}%`),
-        like(interactions.note, `%${q}%`),
-        like(persons.name, `%${q}%`),
-        like(persons.nickname, `%${q}%`),
-      )
-    : undefined;
-
-  // Range mode: return every interaction in [from, to] (no pagination) plus the
-  // earliest date on record so the client knows when to stop loading older days.
-  if (from && to) {
-    const rangeCondition = and(
-      gte(interactions.entryDate, from),
-      lte(interactions.entryDate, to),
-      searchCondition,
-    );
-
-    const data = await db
+  const [rows, [{ earliestDate }], labels] = await Promise.all([
+    db
       .select(selectedFields)
       .from(interactions)
       .leftJoin(persons, eq(interactions.personId, persons.id))
-      .where(rangeCondition)
-      .orderBy(desc(interactions.entryDate), desc(interactions.createdAt))
-      .limit(2000);
+      .where(and(gte(interactions.entryDate, from), lte(interactions.entryDate, to)))
+      .orderBy(desc(interactions.entryDate), desc(interactions.createdAt), desc(interactions.id))
+      .limit(3000),
+    db.select({ earliestDate: min(interactions.entryDate) }).from(interactions),
+    labelsForInteractionsBetween(from, to),
+  ]);
 
-    const [{ earliestDate }] = await db
-      .select({ earliestDate: min(interactions.entryDate) })
-      .from(interactions);
-
-    return NextResponse.json({ data, from, to, earliestDate });
-  }
-
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "25")));
-  const offset = (page - 1) * limit;
-
-  const rows = await db
-    .select({ ...selectedFields, total: sql<number>`COUNT(*) OVER()` })
-    .from(interactions)
-    .leftJoin(persons, eq(interactions.personId, persons.id))
-    .where(searchCondition)
-    .orderBy(desc(interactions.entryDate), desc(interactions.createdAt))
-    .limit(limit)
-    .offset(offset);
-
-  const total = rows[0]?.total ?? 0;
-  const data = rows.map(({ total: _, ...rest }) => rest);
-
-  return NextResponse.json({ data, total, page, totalPages: Math.ceil(total / limit) });
+  const data: InteractionRow[] = rows.map((r) => ({ ...r, labels: labels.get(r.id) ?? [] }));
+  return NextResponse.json({ data, from, to, earliestDate });
 }
 
+/** Body: { interactions: [{ entryDate, personId, sentiment, note }, ...] } or a single row. */
 export async function POST(req: NextRequest) {
-  if (!(await requireAuth())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json();
-  const rows: { entryDate: string; personId?: string; rank?: string; note?: string; sentiment?: string }[] =
-    body.interactions ?? [body];
+  const input: Record<string, unknown>[] = Array.isArray(body.interactions) ? body.interactions : [body];
+  if (input.length === 0) return NextResponse.json({ error: "Nothing to add." }, { status: 400 });
 
-  for (const row of rows) {
-    if (!row.entryDate?.trim()) {
-      return NextResponse.json({ error: "Entry date is required for all rows" }, { status: 400 });
-    }
+  const values = [];
+  for (const row of input) {
+    const parsed = parseInteraction(row);
+    if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    values.push({ ...parsed.value, source: "webapp" as const });
   }
 
-  const created = await db
-    .insert(interactions)
-    .values(
-      rows.map(({ entryDate, personId, rank, note, sentiment }) => ({
-        entryDate: entryDate.trim(),
-        personId: personId ? Number(personId) : null,
-        rank: rank != null && rank !== "" ? Number(rank) : null,
-        note: note?.trim() || null,
-        sentiment: sentiment != null && sentiment !== "" ? Number(sentiment) : null,
-      }))
-    )
-    .returning();
-
+  const created = await db.insert(interactions).values(values).returning();
   return NextResponse.json(created, { status: 201 });
 }

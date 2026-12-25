@@ -254,6 +254,28 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   heatmap, minutes per week, weekday/start-hour patterns, places, routes and charging cadence.
 - **Telegram bot:** still writes the old shape (`event_type`, `item`) and needs updating to the above.
 
+## Interactions & people labels
+
+Private: who I interacted with each day and its effect on my day. Names never appear on public pages; analysis
+should go through labels/categories.
+
+- **Tables:** `interactions` (`entry_date`, `person_id`, `sentiment`, `note`, `source`; `rank` is legacy daily top-5
+  ordering, kept but no longer written). `relationship_labels` = label vocabulary (`name` unique, `category` ∈
+  family | partner | friends | hobby | work | other with a DB CHECK, `sort_order`, `is_active`). `person_labels` = a
+  person holding a label over a date span (`since` NULL = always, `until` NULL = still true; DB CHECK `until >= since`;
+  partial unique index: one open span per person + label).
+- **Semantics:** `sentiment` is −2…+2 (app-enforced; NULL = not rated, common in old rows). Labels are time-aware:
+  a relationship change ends the old span (`until` = day before) and opens a new one (`since` = that day), so past
+  interactions keep the label that was true then. View `interaction_labels` joins each interaction to its labels as
+  of `entry_date`; use it for any label/category analysis.
+- **Code:** `lib/people.ts` (client-safe constants and helpers: `LABEL_CATEGORIES`, `SENTIMENTS`, `labelsAt`).
+  `lib/people-db.ts` (server loaders using the view). `lib/interaction-input.ts` validates payloads.
+  Shared UI in `app/admin/people-ui.tsx` (label sheet, labelling queue, label manager, sentiment picker).
+- **Admin flow:** Admin → Interactions (after Transports). "+ Log" picks people (recent chips + search) with a −2…+2
+  chip each, all in one save. The "N people unlabelled" bar opens a one-time queue (most-seen first, "Padel friend"
+  pre-selected for padel players). A person's label sheet handles add (since always/today/date), "Ended…", "Remove
+  (mistake)" and "Replaces…" (changed-to). Persons tab (Setup) shows labels, filters by label, and has "Manage labels".
+
 ## Journal (`/admin/journal`)
 
 Private nightly "interview" journal. Raw material for future LLM narration/analysis — no AI in the app.
@@ -307,7 +329,7 @@ public/
   assets/                    ← images, icons
 lib/
   db.ts                      ← Turso + Drizzle client (queries only, no migrations)
-  schema.ts                  ← 16 tables (exercises, workouts, sets, padel_matches, padel_sets, transports, charges, habits, thoughts, journal, etc.)
+  schema.ts                  ← 18 tables (exercises, workouts, sets, padel_matches, padel_sets, transports, charges, persons, relationship_labels, person_labels, interactions, habits, thoughts, journal, etc.)
                                mirrors the live DB by hand — see "Database Changes"
   session.ts                 ← iron-session config
   auth.ts                    ← requireAuth, todayPH, num (shared by admin APIs)
@@ -315,6 +337,8 @@ lib/
   padel-core.ts              ← padel types + pure stats (client-safe)
   transports.ts              ← transport modes, durations, ebike stats (client-safe)
   transport-input.ts         ← trip/charge payload validation (server)
+  people.ts                  ← label categories, sentiments, labelsAt (client-safe)
+  people-db.ts               ← label loaders via the interaction_labels view (server)
   padel.ts                   ← padel DB loaders (re-exports padel-core)
   content-stream.ts          ← Medium + thoughts aggregator
   sources/
