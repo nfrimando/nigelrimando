@@ -500,6 +500,27 @@ export function Sheet({
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
+  // The visible area above the phone keyboard; the sheet is sized to it so nothing hides behind the keyboard.
+  const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const covered = Math.abs(window.innerHeight - vv.height) > 1 || vv.offsetTop > 0;
+      setViewport(covered ? { top: vv.offsetTop, height: vv.height } : null);
+      // Keep the field being typed in on screen once the keyboard has resized things.
+      const el = document.activeElement as HTMLElement | null;
+      if (el && panel.current?.contains(el) && el.matches("input, textarea, select")) {
+        requestAnimationFrame(() => el.scrollIntoView({ block: "nearest" }));
+      }
+    };
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
@@ -547,6 +568,7 @@ export function Sheet({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#171A1F]/35 sm:p-6 admin-fade-in"
+      style={viewport ? { top: viewport.top, height: viewport.height, bottom: "auto" } : undefined}
       onClick={onClose}
       role="presentation"
     >
@@ -556,7 +578,7 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`admin-sheet-up outline-none bg-[var(--surface)] w-full ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"} rounded-t-[24px] sm:rounded-[20px] shadow-2xl max-h-[92dvh] sm:max-h-[86dvh] flex flex-col`}
+        className={`admin-sheet-up outline-none bg-[var(--surface)] w-full ${wide ? "sm:max-w-2xl" : "sm:max-w-lg"} rounded-t-[24px] sm:rounded-[20px] shadow-2xl max-h-[92%] sm:max-h-[86%] flex flex-col`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2" aria-hidden>
@@ -602,6 +624,7 @@ export function Combobox<T>({
   clearOnPick = true,
   label,
   onQueryChange,
+  sticky = true,
 }: {
   items: T[];
   itemKey: (item: T) => string | number;
@@ -620,6 +643,8 @@ export function Combobox<T>({
   label?: string;
   /** Told about every edit of the text (e.g. to offer "+ New “…”"). */
   onQueryChange?: (q: string) => void;
+  /** Inline only: pin the search box to the top of the scrolling sheet so it never scrolls out of reach. */
+  sticky?: boolean;
 }) {
   const [query, setQueryState] = useState("");
   const setQuery = (q: string) => {
@@ -649,12 +674,25 @@ export function Combobox<T>({
     if (!inline) setOpen(false);
   }
 
+  // Scroll the highlighted row into view only after ↑/↓, never on mount or typing: an automatic scroll
+  // while a sheet is still sliding in used to push the search box out of sight.
+  const keyNav = useRef(false);
   useEffect(() => {
+    if (!keyNav.current) return;
+    keyNav.current = false;
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  // A popover list that opens near the bottom of a sheet is scrolled into view.
+  useEffect(() => {
+    if (!inline && open) listRef.current?.scrollIntoView({ block: "nearest" });
+  }, [inline, open]);
+
+  const pinned = inline && sticky;
+
   return (
     <div className="relative">
+      <div className={pinned ? "sticky top-0 z-10 -mx-1 px-1 pt-1 pb-1 bg-[var(--surface)]" : undefined}>
       <input
         type="search"
         role="combobox"
@@ -675,10 +713,12 @@ export function Combobox<T>({
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
+            keyNav.current = true;
             setOpen(true);
             setActive((a) => Math.min(a + 1, results.length - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
+            keyNav.current = true;
             setActive((a) => Math.max(a - 1, 0));
           } else if (e.key === "Enter") {
             if (results[active]) {
@@ -697,6 +737,7 @@ export function Combobox<T>({
         placeholder={placeholder}
         className={`${inputClass} [&::-webkit-search-cancel-button]:hidden`}
       />
+      </div>
       {show && (
         <ul
           id={listId}
@@ -721,7 +762,7 @@ export function Combobox<T>({
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseMove={() => setActive(i)}
                 onClick={() => pick(it)}
-                className={`cursor-pointer rounded-[12px] transition-colors duration-150 ${i === active ? "bg-[var(--surface-alt)]" : ""}`}
+                className={`cursor-pointer rounded-[12px] transition-colors duration-150 ${pinned ? "scroll-mt-16" : ""} ${i === active ? "bg-[var(--surface-alt)]" : ""}`}
               >
                 {renderItem(it, i === active)}
               </li>
@@ -778,6 +819,11 @@ export function SuggestInput({
     setActive(-1);
   }
 
+  const suggestRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (show) suggestRef.current?.scrollIntoView({ block: "nearest" });
+  }, [show]);
+
   return (
     <div className="relative">
       <input
@@ -817,7 +863,7 @@ export function SuggestInput({
         }}
       />
       {show && (
-        <ul id={listId} role="listbox" className="absolute z-40 left-0 right-0 mt-1.5 max-h-60 overflow-y-auto rounded-[14px] border border-[var(--border)] bg-[var(--surface)] shadow-xl p-1 admin-pop-in">
+        <ul ref={suggestRef} id={listId} role="listbox" className="absolute z-40 left-0 right-0 mt-1.5 max-h-60 overflow-y-auto rounded-[14px] border border-[var(--border)] bg-[var(--surface)] shadow-xl p-1 admin-pop-in">
           {matches.map((m, i) => (
             <li
               key={m}

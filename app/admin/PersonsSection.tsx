@@ -583,6 +583,7 @@ function PersonSheet({
             placeholder="Search the person to keep…"
             emptyText="No matches."
             inline
+            sticky={false}
             autoFocus
           />
         </div>

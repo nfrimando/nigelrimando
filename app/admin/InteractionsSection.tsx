@@ -336,7 +336,8 @@ function LogSheet({
     [people, picked],
   );
 
-  const add = (person: PersonWithMeta) => setDrafts((d) => [...d, { person, sentiment: 0, note: "", showNote: false }]);
+  // Newest first, so the person just picked sits right under the search box.
+  const add = (person: PersonWithMeta) => setDrafts((d) => [{ person, sentiment: 0, note: "", showNote: false }, ...d]);
   const update = (id: number, patch: Partial<Draft>) => setDrafts((d) => d.map((x) => (x.person.id === id ? { ...x, ...patch } : x)));
 
   async function save() {
@@ -376,8 +377,23 @@ function LogSheet({
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
         </Field>
 
+        <div className="flex flex-col gap-2">
+          <span className={labelClass}>{drafts.length ? "Add more" : "Who did you interact with?"}</span>
+          <PersonSearch people={people} exclude={picked} onPick={add} autoFocus={recent.length === 0} />
+          {recent.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {recent.map((p) => (
+                <button key={p.id} type="button" onClick={() => add(p)} className={chip(false)}>
+                  {shortName(p)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {drafts.length > 0 && (
           <div className="flex flex-col gap-3">
+            <span className={labelClass}>Logging {drafts.length} {drafts.length === 1 ? "person" : "people"}</span>
             {drafts.map((d) => (
               <div key={d.person.id} className="rounded-[16px] border border-[var(--border)] p-3 flex flex-col gap-2.5 admin-fade-in">
                 <div className="flex items-center gap-2">
@@ -402,20 +418,6 @@ function LogSheet({
             ))}
           </div>
         )}
-
-        <div className="flex flex-col gap-2">
-          <span className={labelClass}>{drafts.length ? "Add more" : "Who did you interact with?"}</span>
-          {recent.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {recent.map((p) => (
-                <button key={p.id} type="button" onClick={() => add(p)} className={chip(false)}>
-                  {shortName(p)}
-                </button>
-              ))}
-            </div>
-          )}
-          <PersonSearch people={people} exclude={picked} onPick={add} autoFocus={recent.length === 0} />
-        </div>
 
         {error && <p className="text-sm text-red-500">{error}</p>}
       </div>

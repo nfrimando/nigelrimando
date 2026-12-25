@@ -134,6 +134,7 @@ export function GroupPicker({
   return (
     <div className="flex flex-col gap-3">
       {all.length > 10 && (
+        <div className="sticky top-0 z-10 -mx-1 px-1 py-1 bg-[var(--surface)]">
         <input
           type="search"
           value={filter}
@@ -152,6 +153,7 @@ export function GroupPicker({
           aria-label="Filter groups"
           className={inputClass}
         />
+        </div>
       )}
       {words.length > 0 && tree.length === 0 && <p className="text-xs text-[var(--text-muted)]">No group matches “{filter.trim()}”.</p>}
       {LABEL_CATEGORIES.map((cat) => {
