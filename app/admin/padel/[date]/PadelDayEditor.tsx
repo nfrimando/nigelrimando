@@ -184,6 +184,8 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     if (!target) return;
     if (target.kind === "draft") {
       setDraft((d) => (d ? { ...d, lineup: { ...d.lineup, [target.slot]: p.id } } : d));
+      // Put focus back on the slot just filled (after the sheet's own focus restore), so Tab moves to the next slot.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-draft-slot="${target.slot}"]`)?.focus());
     } else if (p.id !== target.from) {
       await patchMatch(target.matchId, { replace: { from: target.from, to: p.id } });
     }
@@ -303,6 +305,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
               <TypeToggle value={draft.type} onChange={(type) => setDraft({ ...draft, type })} />
             </div>
             <CourtLineup
+              draft
               lineup={draft.lineup}
               nameOf={nameOf}
               onSlot={(slot, _id, title) => setPicker({ kind: "draft", slot, title })}
@@ -526,12 +529,14 @@ function TypeToggle({ value, onChange }: { value: PadelMatchType; onChange: (t: 
 
 /** Two slim rows: opponents ("vs") over us ("w/"), each as Left | Right. */
 function CourtLineup({
+  draft,
   lineup,
   nameOf,
   onSlot,
   onSwapSides,
   onSwapOpponents,
 }: {
+  draft?: boolean;
   lineup: DraftLineup;
   nameOf: (id: number | undefined) => string | undefined;
   onSlot: (slot: Slot, current: number | undefined, title: string) => void;
@@ -541,15 +546,15 @@ function CourtLineup({
   const me = <Pill me label="You" side={lineup.mySide} />;
   const partnerSide = lineup.mySide === "left" ? "right" : "left";
   const partner = (
-    <Pill side={partnerSide} label={nameOf(lineup.partnerId)} onClick={() => onSlot("partnerId", lineup.partnerId, "Partner")} />
+    <Pill side={partnerSide} slot={draft ? "partnerId" : undefined} label={nameOf(lineup.partnerId)} onClick={() => onSlot("partnerId", lineup.partnerId, "Partner")} />
   );
   const rowLabel = "w-6 shrink-0 text-[10px] uppercase tracking-wide text-[var(--text-muted)] text-center";
   return (
     <div className="rounded-[12px] bg-[var(--surface-alt)] p-1 flex flex-col gap-1">
       <div className="flex items-center gap-1">
         <span className={rowLabel}>vs</span>
-        <Pill side="left" label={nameOf(lineup.opponentLeft)} onClick={() => onSlot("opponentLeft", lineup.opponentLeft, "Opponent, left")} />
-        <Pill side="right" label={nameOf(lineup.opponentRight)} onClick={() => onSlot("opponentRight", lineup.opponentRight, "Opponent, right")} />
+        <Pill side="left" slot={draft ? "opponentLeft" : undefined} label={nameOf(lineup.opponentLeft)} onClick={() => onSlot("opponentLeft", lineup.opponentLeft, "Opponent, left")} />
+        <Pill side="right" slot={draft ? "opponentRight" : undefined} label={nameOf(lineup.opponentRight)} onClick={() => onSlot("opponentRight", lineup.opponentRight, "Opponent, right")} />
         <SwapButton onClick={onSwapOpponents} label="Swap opponents' sides" />
       </div>
       <div className="flex items-center gap-1">
@@ -562,8 +567,9 @@ function CourtLineup({
   );
 }
 
-function Pill({ side, label, me, onClick }: { side: "left" | "right"; label?: string; me?: boolean; onClick?: () => void }) {
-  const base = "flex-1 min-w-0 h-9 rounded-[9px] px-2.5 text-sm truncate text-left transition-colors duration-200";
+function Pill({ side, label, me, slot, onClick }: { side: "left" | "right"; label?: string; me?: boolean; slot?: Slot; onClick?: () => void }) {
+  const base =
+    "flex-1 min-w-0 h-9 rounded-[9px] px-2.5 text-sm truncate text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40";
   const tag = <span className="text-[10px] opacity-60 mr-1">{side === "left" ? "L" : "R"}</span>;
   if (me) {
     return (
@@ -576,6 +582,7 @@ function Pill({ side, label, me, onClick }: { side: "left" | "right"; label?: st
   return (
     <button
       onClick={onClick}
+      data-draft-slot={slot}
       className={`${base} ${
         label
           ? "bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]"
@@ -594,6 +601,7 @@ function SwapButton({ onClick, label }: { onClick: () => void; label: string }) 
       onClick={onClick}
       aria-label={label}
       title={label}
+      tabIndex={-1} // keep Tab moving slot to slot; still clickable
       className="w-8 h-9 shrink-0 rounded-[9px] text-sm text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface)] transition-colors duration-200"
     >
       ⇄
