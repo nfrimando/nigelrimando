@@ -148,7 +148,7 @@ export type PadelDayDetail = {
 };
 
 export async function getPadelDay(date: string): Promise<PadelDayDetail> {
-  const [rows, people, meMap, venueRows, formatRows, [lastBefore]] = await Promise.all([
+  const [rows, people, meMap, venueRows, formatRows] = await Promise.all([
     loadRows({ dates: [date] }),
     pickerPeople(),
     loadPersons([MY_PERSON_ID]),
@@ -164,17 +164,12 @@ export async function getPadelDay(date: string): Promise<PadelDayDetail> {
       .where(sql`${padelSets.format} IS NOT NULL AND ${padelSets.format} <> ''`)
       .groupBy(padelSets.format)
       .orderBy(desc(sql`COUNT(*)`)),
-    db
-      .select({ venue: padelSets.venue, format: padelSets.format, courtNumber: padelSets.courtNumber })
-      .from(padelSets)
-      .where(lt(padelSets.date, date))
-      .orderBy(desc(padelSets.date), desc(padelSets.matchId), desc(padelSets.setNumber))
-      .limit(1),
   ]);
 
   const day = groupDays(rows)[0];
+  // Never pre-fill from earlier days: a new day starts blank so nothing gets logged at the wrong venue.
+  // Venue and format carry over from this day's own sets; court is never pre-filled (it changes per match).
   const lastToday = rows[rows.length - 1];
-  const src = lastToday ?? lastBefore;
   const formats = [...new Set([...formatRows.map((f) => f.format!), ...PADEL_FORMATS])];
 
   return {
@@ -184,7 +179,7 @@ export async function getPadelDay(date: string): Promise<PadelDayDetail> {
     me: meMap.get(MY_PERSON_ID) ?? null,
     venues: venueRows.map((v) => v.venue!),
     formats,
-    defaults: { venue: src?.venue ?? null, format: src?.format ?? null, courtNumber: src?.courtNumber ?? null },
+    defaults: { venue: lastToday?.venue ?? null, format: lastToday?.format ?? null, courtNumber: null },
   };
 }
 
