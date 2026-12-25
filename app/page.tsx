@@ -122,8 +122,8 @@ export default async function Home() {
   const [py, pm, pd] = todayPH.split("-").map(Number);
   const d90 = new Date(py, pm - 1, pd - 90);
   const since90 = `${d90.getFullYear()}-${String(d90.getMonth() + 1).padStart(2, "0")}-${String(d90.getDate()).padStart(2, "0")}`;
-  const dotDates = Array.from({ length: 30 }, (_, i) => {
-    const d = new Date(py, pm - 1, pd - (29 - i));
+  const dotDates = Array.from({ length: 21 }, (_, i) => {
+    const d = new Date(py, pm - 1, pd - (20 - i));
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   });
 
@@ -195,6 +195,8 @@ export default async function Home() {
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { date: dateStr, count: milkTeaMap.get(dateStr) ?? 0 };
   });
+  const milkTeaCups = milkTeaDays.reduce((s, d) => s + d.count, 0);
+  const milkTeaFreeDays = milkTeaDays.filter((d) => d.count === 0).length;
 
   return (
     <>
@@ -468,16 +470,18 @@ export default async function Home() {
             </div>
           </div>
 
+          {/* Daily strips: interactions + milk tea side by side on desktop */}
+          <div className="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Interactions: one dot per person per day */}
-          <div className="mt-6 rounded-[20px] bg-surface border border-border px-6 py-5">
-            <div className="flex items-start sm:items-center justify-between gap-4 mb-5">
+          <div className="rounded-[20px] bg-surface border border-border px-6 py-5 flex flex-col min-w-0">
+            <div className="flex items-start justify-between gap-4 mb-5">
               <div className="min-w-0">
                 <p className="text-xs font-mono text-muted uppercase tracking-widest flex items-center gap-2">
                   <Users size={14} className="text-accent shrink-0" />
-                  People in my days · last 30 days
+                  People in my days · last 21 days
                 </p>
                 <p className="text-sm text-muted mt-1.5">
-                  One dot per person I spent time with, coloured by where I know them from.
+                  One dot per person, coloured by where I know them from.
                 </p>
               </div>
               <a
@@ -487,10 +491,14 @@ export default async function Home() {
                 View people →
               </a>
             </div>
-            <PeopleDotsStrip days={dotDays} id="people-scroll" />
-            <div className="flex flex-col-reverse sm:flex-row sm:items-end justify-between gap-4 mt-5">
+            <div className="mt-auto">
+              <PeopleDotsStrip days={dotDays} id="people-scroll" />
+            </div>
+            <div className="mt-3">
               <PeopleDotsLegend days={dotDays} />
-              <div className="flex gap-8 shrink-0">
+            </div>
+            <div className="flex flex-col mt-5">
+              <div className="flex gap-8">
                 <div>
                   <p className="text-2xl font-bold font-heading text-text leading-none">
                     {peoplePerDay != null ? peoplePerDay.toFixed(1) : "—"}
@@ -508,20 +516,25 @@ export default async function Home() {
           </div>
 
           {/* Milk Tea habit strip */}
-          <div className="mt-6 rounded-[20px] bg-surface border border-border px-6 py-5">
-            <div className="flex items-center justify-between mb-4">
-              <p className="text-xs font-mono text-muted uppercase tracking-widest">
-                🧋 Milk Tea · last 21 days · 0% Sugar, Less Ice
-              </p>
+          <div className="rounded-[20px] bg-surface border border-border px-6 py-5 flex flex-col min-w-0">
+            <div className="flex items-start justify-between gap-4 mb-5">
+              <div className="min-w-0">
+                <p className="text-xs font-mono text-muted uppercase tracking-widest">
+                  🧋 Milk Tea · last 21 days
+                </p>
+                <p className="text-sm text-muted mt-1.5">
+                  Cups a day. Always 0% sugar, less ice.
+                </p>
+              </div>
               <a
                 href="/journal/habits"
-                className="inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
+                className="shrink-0 inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
               >
                 View habits →
               </a>
             </div>
-            <div id="milktea-scroll" className="overflow-x-auto">
-              <div className="flex gap-1.5 min-w-max">
+            <div id="milktea-scroll" className="overflow-x-auto scrollbar-none mt-auto">
+              <div className="flex justify-between gap-1 min-w-max">
                 {milkTeaDays.map(({ date, count }) => {
                   const day = date.slice(8);
                   const intensity =
@@ -535,10 +548,10 @@ export default async function Home() {
                   return (
                     <div
                       key={date}
-                      className="flex flex-col items-center gap-1.5 w-7"
+                      className="flex flex-col items-center gap-1.5 w-5"
                     >
                       <div
-                        className="w-6 h-6 rounded-full flex items-center justify-center"
+                        className="w-5 h-5 rounded-full flex items-center justify-center"
                         style={{ backgroundColor: bgColor }}
                       >
                         {showNumber && (
@@ -559,6 +572,29 @@ export default async function Home() {
               </div>
             </div>
             <script dangerouslySetInnerHTML={{ __html: `document.getElementById('milktea-scroll').scrollLeft=99999` }} />
+            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-3">
+              {[
+                { label: "None", color: "#EFE8DF" },
+                { label: "1 cup", color: "rgba(139, 108, 97, 0.35)" },
+                { label: "2+ cups", color: "rgba(139, 108, 97, 0.6)" },
+              ].map((l) => (
+                <span key={l.label} className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: l.color }} />
+                  {l.label}
+                </span>
+              ))}
+            </div>
+            <div className="flex gap-8 mt-5">
+              <div>
+                <p className="text-2xl font-bold font-heading text-text leading-none">{milkTeaCups}</p>
+                <p className="text-xs text-muted mt-1">cups, 21 days</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold font-heading text-text leading-none">{milkTeaFreeDays}</p>
+                <p className="text-xs text-muted mt-1">milk-tea-free days</p>
+              </div>
+            </div>
+          </div>
           </div>
         </section>
 

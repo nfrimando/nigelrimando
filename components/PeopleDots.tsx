@@ -18,7 +18,7 @@ export function PeopleDotsStrip({ days, id }: { days: DotDay[]; id: string }) {
   return (
     <>
       <div id={id} className="overflow-x-auto scrollbar-none">
-        <div className="flex items-end justify-between gap-2 min-w-max">
+        <div className="flex items-end justify-between gap-1.5 min-w-max">
           {days.map((d) => {
             const sorted = [...d.categories].sort((a, b) => rank(a) - rank(b));
             return (
@@ -27,11 +27,11 @@ export function PeopleDotsStrip({ days, id }: { days: DotDay[]; id: string }) {
                 title={`${dayLabel(d.date)} · ${d.categories.length} ${d.categories.length === 1 ? "person" : "people"}`}
                 className="flex flex-col items-center gap-1.5"
               >
-                <div className="flex flex-wrap-reverse gap-[3px] w-[21px]">
+                <div className="flex flex-wrap-reverse gap-[2px] w-[18px]">
                   {sorted.map((c, i) => (
                     <span
                       key={i}
-                      className="w-[9px] h-[9px] rounded-full"
+                      className="w-2 h-2 rounded-full"
                       style={{ backgroundColor: c ? CATEGORY_COLOR[c] : UNGROUPED }}
                     />
                   ))}

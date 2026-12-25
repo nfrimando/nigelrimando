@@ -304,7 +304,8 @@ should go through groups/categories.
   were logged (exactly 5 rows a day, `rank` 1–5); from it on, everyone. Raw counts roughly double there, so public stats
   compare eras with shares (monthly mix defaults to Share, Eras cells = share of the month, board sorted by share,
   "fastest growing" by share points) and mark the switch with a dashed line. Don't headline raw totals.
-- **Homepage:** a full-width "People in my days" strip in the data journal (`components/PeopleDots.tsx`): last 30 days,
+- **Homepage:** a "People in my days" strip in the data journal, side by side with the Milk Tea strip on desktop
+  (`components/PeopleDots.tsx`): last 21 days,
   one dot per person coloured by category (closest tie wins: partner › family › school › work › community › hobby), plus
   people a day and the top group over 90 days.
 
