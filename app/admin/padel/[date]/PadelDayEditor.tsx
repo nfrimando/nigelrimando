@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PadelMatchType } from "@/lib/schema";
 import {
   MY_PERSON_ID,
   displayName,
   lineupOf,
+  lineupToColumns,
   type Lineup,
   type MatchGroup,
   type PadelRow,
@@ -49,8 +50,10 @@ function isComplete(l: DraftLineup): l is Lineup {
 
 export default function PadelDayEditor({ initial }: { initial: PadelDayDetail }) {
   const router = useRouter();
-  const { confirm } = useFeedback();
+  const { confirm, toast } = useFeedback();
   const [detail, setDetail] = useState(initial);
+  // Optimistic rows get negative ids until the server answers; a negative id means "still saving".
+  const tempId = useRef(0);
   const [defaults, setDefaults] = useState<DayDefaults>(initial.defaults);
   const [pending, setPending] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -130,10 +133,43 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     if (await call(`/api/admin/padel-sets/${set.id}`, { method: "DELETE" })) await refresh();
   }
 
+  function setMatchLocal(matchId: number, fn: (m: MatchGroup) => MatchGroup | null) {
+    setDetail((d) => ({
+      ...d,
+      matches: d.matches.flatMap((m) => {
+        if (m.id !== matchId) return [m];
+        const next = fn(m);
+        return next ? [next] : [];
+      }),
+    }));
+  }
+
+  /** Show the set right away (faded until saved), then swap in the saved row. */
   async function addSet(match: MatchGroup, gamesWon: number, gamesLost: number, swaps: Swaps) {
-    if (await call("/api/admin/padel-sets", { method: "POST", body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost, ...swaps }) })) {
-      await refresh();
-    }
+    const last = match.sets[match.sets.length - 1];
+    const temp: PadelRow = {
+      ...last,
+      id: --tempId.current,
+      setNumber: last.setNumber + 1,
+      teammateLeft: swaps.swapUs ? last.teammateRight : last.teammateLeft,
+      teammateRight: swaps.swapUs ? last.teammateLeft : last.teammateRight,
+      opponentLeft: swaps.swapThem ? last.opponentRight : last.opponentLeft,
+      opponentRight: swaps.swapThem ? last.opponentLeft : last.opponentRight,
+      gamesWon,
+      gamesLost,
+      videoUrl: null,
+      notes: null,
+    };
+    setMatchLocal(match.id, (m) => ({ ...m, sets: [...m.sets, temp] }));
+    const row = await call<PadelRow>("/api/admin/padel-sets", {
+      method: "POST",
+      body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost, ...swaps }),
+    });
+    setMatchLocal(match.id, (m) => ({
+      ...m,
+      sets: row ? m.sets.map((s) => (s.id === temp.id ? { ...row, type: m.type } : s)) : m.sets.filter((s) => s.id !== temp.id),
+    }));
+    if (!row) toast(`Couldn’t save the ${gamesWon}–${gamesLost} set. Try again.`, { tone: "error" });
   }
 
   async function patchMatch(matchId: number, body: Record<string, unknown>) {
@@ -152,20 +188,38 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     if (await call(`/api/admin/padel/matches/${matchId}`, { method: "DELETE" })) await refresh();
   }
 
+  /** Show the new match right away (faded until saved); on failure bring the draft back. */
   async function createMatch(d: Draft, gamesWon: number, gamesLost: number) {
     if (!isComplete(d.lineup)) return;
-    const res = await call("/api/admin/padel/matches", {
+    const set = { gamesWon, gamesLost, venue: defaults.venue, format: defaults.format, courtNumber: defaults.courtNumber };
+    const id = --tempId.current;
+    const temp: MatchGroup = {
+      id,
+      type: d.type,
+      sets: [
+        {
+          id,
+          date,
+          matchId: id,
+          setNumber: 1,
+          ...lineupToColumns(d.lineup),
+          ...set,
+          videoUrl: null,
+          notes: null,
+          type: d.type,
+        },
+      ],
+    };
+    setDetail((x) => ({ ...x, matches: [...x.matches, temp] }));
+    setDraft(null);
+    const res = await call<{ matchId: number; type: PadelMatchType; set: PadelRow }>("/api/admin/padel/matches", {
       method: "POST",
-      body: JSON.stringify({
-        date,
-        type: d.type,
-        lineup: d.lineup,
-        set: { gamesWon, gamesLost, venue: defaults.venue, format: defaults.format, courtNumber: defaults.courtNumber },
-      }),
+      body: JSON.stringify({ date, type: d.type, lineup: d.lineup, set }),
     });
-    if (res) {
-      setDraft(null);
-      await refresh();
+    setMatchLocal(id, () => (res ? { id: res.matchId, type: res.type, sets: [{ ...res.set, type: res.type }] } : null));
+    if (!res) {
+      setDraft(d);
+      toast("Couldn’t save the match. Try again.", { tone: "error" });
     }
   }
 
@@ -426,9 +480,10 @@ function MatchCard({
   const wins = match.sets.filter((s) => s.gamesWon > s.gamesLost).length;
   const showCourt = new Set(match.sets.map((s) => s.courtNumber)).size > 1;
   const selected = match.sets.find((s) => s.id === openSet);
+  const matchSaving = match.id < 0; // created optimistically, not saved yet
 
   return (
-    <section className={cardClass}>
+    <section className={`${cardClass} ${matchSaving ? "opacity-60 pointer-events-none" : ""}`} aria-busy={matchSaving}>
       <div className="flex items-center gap-2 mb-2">
         <span className="font-mono text-[11px] text-[var(--text-muted)]">M{index + 1}</span>
         <span className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -465,9 +520,11 @@ function MatchCard({
         {match.sets.map((s) => {
           const won = s.gamesWon > s.gamesLost;
           const active = openSet === s.id;
+          const saving = s.id < 0;
           return (
             <button
               key={s.id}
+              disabled={saving}
               onClick={() => {
                 setAdding(false);
                 setOpenSet(active ? null : s.id);
@@ -477,9 +534,10 @@ function MatchCard({
                 won
                   ? "text-[var(--success)] border-[var(--success)]/30 bg-[var(--success)]/5"
                   : "text-[var(--warm)] border-[var(--warm)]/30 bg-[var(--warm)]/5"
-              } ${active ? "ring-2 ring-[var(--accent)]/40" : ""}`}
+              } ${active ? "ring-2 ring-[var(--accent)]/40" : ""} ${saving ? "opacity-60" : ""}`}
             >
               {s.gamesWon}–{s.gamesLost}
+              {saving && <Spinner />}
               {showCourt && s.courtNumber && <span className="text-[10px] text-[var(--text-muted)]">c{s.courtNumber}</span>}
               {s.videoUrl && <span className="text-[10px] text-[var(--accent)]">▶</span>}
             </button>
