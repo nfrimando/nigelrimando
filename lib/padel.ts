@@ -196,9 +196,23 @@ export type PadelDaySummary = {
   wins: number;
   hasVideo: boolean;
   types: string[];
+  /** Only with a person filter: sets where they were my partner (the rest they were an opponent). */
+  partnerSets?: number;
 };
 
-export async function daySummaries(page: number, limit: number): Promise<{ data: PadelDaySummary[]; totalPages: number }> {
+/**
+ * Padel days, newest first. With `person`, only days they played, and every count (sets, W–L,
+ * matches) covers just the sets they were in.
+ */
+export async function daySummaries(
+  page: number,
+  limit: number,
+  person?: number,
+): Promise<{ data: PadelDaySummary[]; totalPages: number }> {
+  const withPerson =
+    person != null
+      ? sql`${person} IN (${padelSets.teammateLeft}, ${padelSets.teammateRight}, ${padelSets.opponentLeft}, ${padelSets.opponentRight})`
+      : undefined;
   const [rows, [{ total }]] = await Promise.all([
     db
       .select({
@@ -209,14 +223,16 @@ export async function daySummaries(page: number, limit: number): Promise<{ data:
         wins: sql<number>`SUM(${padelSets.gamesWon} > ${padelSets.gamesLost})`,
         hasVideo: sql<number>`MAX(COALESCE(${padelSets.videoUrl}, '') <> '')`,
         types: sql<string>`GROUP_CONCAT(DISTINCT ${padelMatches.type})`,
+        partnerSets: sql<number>`SUM(${person ?? -1} IN (${padelSets.teammateLeft}, ${padelSets.teammateRight}))`,
       })
       .from(padelSets)
       .innerJoin(padelMatches, eq(padelMatches.id, padelSets.matchId))
+      .where(withPerson)
       .groupBy(padelSets.date)
       .orderBy(desc(padelSets.date))
       .limit(limit)
       .offset((page - 1) * limit),
-    db.select({ total: sql<number>`COUNT(DISTINCT ${padelSets.date})` }).from(padelSets),
+    db.select({ total: sql<number>`COUNT(DISTINCT ${padelSets.date})` }).from(padelSets).where(withPerson),
   ]);
   return {
     data: rows.map((r) => ({
@@ -227,6 +243,7 @@ export async function daySummaries(page: number, limit: number): Promise<{ data:
       wins: Number(r.wins),
       hasVideo: Boolean(Number(r.hasVideo)),
       types: r.types ? r.types.split(",") : [],
+      ...(person != null ? { partnerSets: Number(r.partnerSets ?? 0) } : {}),
     })),
     totalPages: Math.max(1, Math.ceil(Number(total) / limit)),
   };
