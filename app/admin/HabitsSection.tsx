@@ -205,7 +205,12 @@ export default function HabitsSection() {
 
   const q = search.trim().toLowerCase();
   const filtered = q ? habits.filter((h) => h.label.toLowerCase().includes(q) || h.key.toLowerCase().includes(q)) : habits;
-  const groups = HABIT_VALUE_TYPES.map((vt) => ({ type: vt, habits: filtered.filter((h) => h.valueType === vt) })).filter((g) => g.habits.length);
+  // Active first (public ones leading), then inactive. Value type is in each row's meta.
+  const byPublicThenLabel = (a: Habit, b: Habit) => Number(!!b.isPublic) - Number(!!a.isPublic) || a.label.localeCompare(b.label);
+  const groups = [
+    { id: "active", title: "Active", hint: "Shown when logging", habits: filtered.filter((h) => h.isActive).sort(byPublicThenLabel) },
+    { id: "inactive", title: "Inactive", hint: "Not logged anymore · history kept", habits: filtered.filter((h) => !h.isActive).sort(byPublicThenLabel) },
+  ].filter((g) => g.habits.length);
 
   return (
     <div className="flex flex-col gap-3">
@@ -225,9 +230,14 @@ export default function HabitsSection() {
         <EmptyState title={q ? "No habits match." : "No habits yet."} />
       ) : (
         groups.map((g) => (
-          <section key={g.type} className="flex flex-col gap-2 mt-2">
-            <span className={`${labelClass} px-1`}>
-              {g.type} · {VALUE_HINT[g.type]}
+          <section key={g.id} className="flex flex-col gap-2 mt-2">
+            <span className={`${labelClass} px-1 flex items-center gap-1.5`}>
+              <span
+                aria-hidden
+                className={`inline-block w-2 h-2 rounded-full ${g.id === "active" ? "bg-[var(--success)]" : "bg-[var(--border)]"}`}
+              />
+              {g.title} · {g.habits.length}
+              <span className="font-normal normal-case tracking-normal text-[var(--text-muted)]">· {g.hint}</span>
             </span>
             <List>
               {g.habits.map((h) => (
@@ -235,12 +245,15 @@ export default function HabitsSection() {
                   key={h.id}
                   onClick={() => setSheet({ habit: h })}
                   title={
-                    <span className={h.isActive ? "" : "text-[var(--text-muted)]"}>
+                    <span className={`flex items-center gap-2 ${h.isActive ? "" : "text-[var(--text-muted)]"}`}>
+                      <span
+                        aria-label={h.isActive ? "Active" : "Inactive"}
+                        className={`shrink-0 w-2 h-2 rounded-full ${h.isActive ? "bg-[var(--success)]" : "border border-[var(--text-muted)]/50"}`}
+                      />
                       {h.label}
-                      {!h.isActive && <span className="ml-2 text-[11px] font-normal">inactive</span>}
                     </span>
                   }
-                  meta={[h.category, h.key, h.description].filter(Boolean).join(" · ")}
+                  meta={[h.valueType, h.category, h.key, h.description].filter(Boolean).join(" · ")}
                   after={
                     <span className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
                       <span className="hidden sm:inline">Public</span>
