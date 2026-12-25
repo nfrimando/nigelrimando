@@ -260,7 +260,8 @@ export const charges = sqliteTable(
     time: text("time"), // 'HH:MM'
     // DB enforces: CHECK (item IN ('ebike','helmet'))
     item: text("item", { enum: CHARGE_ITEMS }).notNull(),
-    // DB enforces: CHECK (bars_before BETWEEN 0 AND 5). Battery bars left when I plugged in.
+    // DB enforces: CHECK (bars_before BETWEEN 0 AND 5). Ebike battery bars left when I plugged in;
+    // ebike only (app-enforced): helmet levels go in notes as free text.
     barsBefore: integer("bars_before"),
     notes: text("notes"),
     // DB enforces: CHECK (source IN ('telegram','webapp','import'))

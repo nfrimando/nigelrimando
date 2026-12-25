@@ -843,7 +843,7 @@ function ChargesView() {
                           {c.notes && <span className="italic">{c.notes}</span>}
                         </span>
                       </span>
-                      <Bars value={c.barsBefore} />
+                      {c.item === "ebike" && <Bars value={c.barsBefore} />}
                     </button>
                   );
                 })}
@@ -922,40 +922,47 @@ function ChargeSheet({
             {CHARGE_ITEMS.map((item) => {
               const Icon = ITEM_ICON[item];
               return (
-                <button key={item} type="button" onClick={() => set({ item })} className={chip(form.item === item)}>
+                <button key={item} type="button" onClick={() => set({ item, barsBefore: item === "ebike" ? form.barsBefore : null })} className={chip(form.item === item)}>
                   <Icon size={14} /> {ITEM_LABEL[item]}
                 </button>
               );
             })}
           </div>
         </Field>
-        <Field label="Bars left when plugged in">
-          <div className="grid grid-cols-6 gap-1.5">
-            {[0, 1, 2, 3, 4, 5].map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => set({ barsBefore: form.barsBefore === b ? null : b })}
-                aria-pressed={form.barsBefore === b}
-                className={`min-h-11 rounded-[12px] border font-mono text-sm transition-colors duration-200 ${
-                  form.barsBefore === b
-                    ? "bg-[var(--accent)] border-[var(--accent)] text-white"
-                    : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {b}
-              </button>
-            ))}
-          </div>
-        </Field>
+        {form.item === "ebike" && (
+          <Field label="Bars left when plugged in">
+            <div className="grid grid-cols-6 gap-1.5">
+              {[0, 1, 2, 3, 4, 5].map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => set({ barsBefore: form.barsBefore === b ? null : b })}
+                  aria-pressed={form.barsBefore === b}
+                  className={`min-h-11 rounded-[12px] border font-mono text-sm transition-colors duration-200 ${
+                    form.barsBefore === b
+                      ? "bg-[var(--accent)] border-[var(--accent)] text-white"
+                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
             <input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} required className={inputClass} />
           </Field>
           <TimeField label="Time" value={form.time} onChange={(v) => set({ time: v })} />
         </div>
-        <Field label="Notes (optional)">
-          <input value={form.notes} onChange={(e) => set({ notes: e.target.value })} className={inputClass} />
+        <Field label={form.item === "helmet" ? "Battery / notes (optional)" : "Notes (optional)"}>
+          <input
+            value={form.notes}
+            onChange={(e) => set({ notes: e.target.value })}
+            className={inputClass}
+            placeholder={form.item === "helmet" ? "e.g. 4%" : undefined}
+          />
         </Field>
         {error && <p className="text-sm text-red-500">{error}</p>}
         <div className="flex gap-2 pt-1">

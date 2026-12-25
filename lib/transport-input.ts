@@ -43,7 +43,8 @@ export function parseCharge(body: Record<string, unknown>): Result<Omit<NewCharg
   if (!(CHARGE_ITEMS as readonly unknown[]).includes(body.item)) return { ok: false, error: "Pick ebike or helmet." };
   const time = str(body.time);
   if (time && !isTime(time)) return { ok: false, error: "Time must be HH:MM." };
-  const bars = num(body.barsBefore);
+  // Only the ebike shows bars; helmet levels go in notes as free text.
+  const bars = body.item === "ebike" ? num(body.barsBefore) : null;
   if (bars != null && (!Number.isInteger(bars) || bars < 0 || bars > 5))
     return { ok: false, error: "Bars must be 0–5." };
   return {

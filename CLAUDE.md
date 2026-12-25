@@ -239,7 +239,7 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 - **Tables:** `transports` = one row per trip leg, any mode (`date`, `start_time`/`end_time` 'HH:MM', `mode`,
   `provider`, `driver_person_id`, `origin`, `destination`, `cost`, `notes`, `video_url`, `source`). `charges` = one row
   per charging session (`date`, `time`, `item` = `ebike` | `helmet` with a DB CHECK, `bars_before` 0–5 with a DB CHECK,
-  `notes`). Charging used to live in `transports.event_type='charging'`; it was moved out on 2026-12-25 and
+  ebike only: helmet levels go in `notes` as free text, `notes`). Charging used to live in `transports.event_type='charging'`; it was moved out on 2026-12-25 and
   `event_type`/`item` were dropped from `transports`.
 - **Semantics:** `mode` is one of `TRANSPORT_MODES` in `lib/transports.ts` (app-level, no DB CHECK; walk, ebike,
   bicycle, motorcycle, car, taxi, tricycle, jeepney, bus, train, boat, plane). `provider` = ride-hail app, operator or
