@@ -32,8 +32,10 @@ export default function HabitSelector({ habits, selectedId }: { habits: Selector
   }
 
   return (
-    <div className="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto scrollbar-none snap-x">
-      <div className="flex gap-3 sm:grid sm:grid-cols-5 w-max sm:w-auto pb-1">
+    // Vertical padding (offset by negative margin) gives the lifted, ringed selected card room:
+    // overflow-x-auto also clips the y-axis, which was cutting off its border and shadow.
+    <div className="-mx-4 px-4 -mt-2 -mb-3 sm:mx-0 sm:px-0 overflow-x-auto sm:overflow-visible scrollbar-none snap-x">
+      <div className="flex gap-3 sm:grid sm:grid-cols-5 w-max sm:w-auto pt-2 pb-4">
         {habits.map((h) => {
           const isSelected = h.id === activeId;
           const isLoading = isPending && h.id === pendingId;

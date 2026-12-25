@@ -47,6 +47,7 @@ export function ExpenseSheet({
   onClose,
   onSaved,
   onDeleted,
+  onDuplicated,
 }: {
   expense?: Expense;
   defaultDate?: string;
@@ -54,6 +55,8 @@ export function ExpenseSheet({
   onClose: () => void;
   onSaved: (row: Expense, isNew: boolean) => void;
   onDeleted?: (row: Expense) => void;
+  /** A copy dated today was created from `expense`. Falls back to onSaved(row, true). */
+  onDuplicated?: (row: Expense) => void;
 }) {
   const { confirm } = useFeedback();
   const [m, setM] = useState<ExpenseMeta>(meta ?? EMPTY_META);
@@ -90,6 +93,27 @@ export function ExpenseSheet({
       const json = await res.json().catch(() => ({}));
       if (!res.ok) return setError(json.error || "Couldn’t save.");
       onSaved(json as Expense, !expense);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Recurring spend: copy this expense (as currently shown in the form) to today, leaving the original as is. */
+  async function duplicate() {
+    if (!valid) return setError("Amount, category and item are required.");
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, date: todayPH() }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) return setError(json.error || "Couldn’t duplicate.");
+      if (onDuplicated) onDuplicated(json as Expense);
+      else onSaved(json as Expense, true);
       onClose();
     } finally {
       setBusy(false);
@@ -135,6 +159,24 @@ export function ExpenseSheet({
           save();
         }}
       >
+        {expense && (
+          <button
+            type="button"
+            onClick={duplicate}
+            disabled={busy || !valid}
+            className="flex items-center gap-3 min-h-11 rounded-[16px] border border-[var(--border)] px-4 py-2.5 text-left transition-colors duration-200 hover:bg-[var(--surface-alt)] disabled:opacity-50"
+          >
+            <span aria-hidden className="text-lg text-[var(--accent)]">↻</span>
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-medium text-[var(--text)]">Duplicate for today</span>
+              <span className="block text-xs text-[var(--text-muted)]">
+                {expense.date === todayPH()
+                  ? "Logs it again, as a second entry for today"
+                  : `Logs a copy dated today; this one stays on ${expense.date}`}
+              </span>
+            </span>
+          </button>
+        )}
         <div className="flex items-center gap-2 rounded-[16px] bg-[var(--surface-alt)] px-4 py-3">
           <span className="font-mono text-2xl text-[var(--text-muted)]">₱</span>
           <input
@@ -308,6 +350,18 @@ export default function ExpensesSection() {
             else setData((prev) => prev.map((e) => (e.id === row.id ? row : e)));
             fetchExpenseMeta().then(setMeta);
             toast(isNew ? `Added ${peso(row.amount)}` : "Saved");
+          }}
+          onDuplicated={(row) => {
+            fetchPage(1, q, category);
+            toast(`Duplicated ${row.item} to today · ${peso(row.amount)}`, {
+              action: {
+                label: "Undo",
+                run: async () => {
+                  const res = await fetch(`/api/admin/expenses/${row.id}`, { method: "DELETE" });
+                  if (res.ok) fetchPage(1, q, category);
+                },
+              },
+            });
           }}
           onDeleted={(row) => {
             setData((prev) => prev.filter((e) => e.id !== row.id));
