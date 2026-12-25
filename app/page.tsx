@@ -2,14 +2,16 @@ import Image from "next/image";
 import Nav from "@/components/Nav";
 import ProjectCard from "@/components/ProjectCard";
 import { db } from "@/lib/db";
-import { sets, padelSets, transports, habitEntries, interactions } from "@/lib/schema";
-import { count, desc, eq, gte, sql } from "drizzle-orm";
+import { sets, padelSets, transports, habitEntries } from "@/lib/schema";
+import { count, desc, eq, sql } from "drizzle-orm";
 
 export const revalidate = 3600;
 import { Dumbbell, Users } from "lucide-react";
 import { getContentStream } from "@/lib/content-stream";
 import type { ContentItem } from "@/lib/content-stream";
 import StreamScroller from "@/components/StreamScroller";
+import { PeopleDotsLegend, PeopleDotsStrip, type DotDay } from "@/components/PeopleDots";
+import type { LabelCategory } from "@/lib/people";
 
 // ── Components ────────────────────────────────────────────────────────────────
 
@@ -120,8 +122,12 @@ export default async function Home() {
   const [py, pm, pd] = todayPH.split("-").map(Number);
   const d90 = new Date(py, pm - 1, pd - 90);
   const since90 = `${d90.getFullYear()}-${String(d90.getMonth() + 1).padStart(2, "0")}-${String(d90.getDate()).padStart(2, "0")}`;
+  const dotDates = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date(py, pm - 1, pd - (29 - i));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
 
-  const [stream, [gymStats], [padelStats], [ebikeStats], milkTeaEntries, [peopleStats], [topGroup]] =
+  const [stream, [gymStats], [padelStats], [ebikeStats], milkTeaEntries, dotRows, [topGroup]] =
     await Promise.all([
       getContentStream(),
       db
@@ -153,10 +159,12 @@ export default async function Home() {
         .orderBy(desc(habitEntries.date))
         .limit(21),
       // Groups only on public pages: never select person names.
-      db
-        .select({ people: sql<number>`COUNT(DISTINCT ${interactions.personId})` })
-        .from(interactions)
-        .where(gte(interactions.entryDate, `${py}-01-01`)),
+      db.all<{ date: string; cats: string | null }>(sql`
+        SELECT i.entry_date AS date, GROUP_CONCAT(DISTINCT il.category) AS cats
+        FROM interactions i
+        LEFT JOIN interaction_labels il ON il.interaction_id = i.id
+        WHERE i.entry_date >= ${dotDates[0]} AND i.entry_date <= ${todayPH}
+        GROUP BY i.id`),
       db.all<{ name: string }>(sql`
         SELECT r.name, COUNT(DISTINCT il.interaction_id) AS n
         FROM interaction_labels il
@@ -165,6 +173,19 @@ export default async function Home() {
         WHERE il.entry_date >= ${since90}
         GROUP BY r.id ORDER BY n DESC LIMIT 1`),
     ]);
+
+  // A person in several groups gets one dot, coloured by the closest tie.
+  const DOT_PRIORITY: LabelCategory[] = ["partner", "family", "school", "work", "community", "hobby", "other"];
+  const dotsByDate = new Map<string, (LabelCategory | null)[]>(dotDates.map((d) => [d, []]));
+  for (const r of dotRows) {
+    const cats = (r.cats?.split(",") ?? []) as LabelCategory[];
+    dotsByDate.get(r.date)?.push(DOT_PRIORITY.find((c) => cats.includes(c)) ?? null);
+  }
+  const dotDays: DotDay[] = dotDates.map((date) => ({ date, categories: dotsByDate.get(date)! }));
+  const loggedDotDays = dotDays.filter((d) => d.categories.length);
+  const peoplePerDay = loggedDotDays.length
+    ? loggedDotDays.reduce((s, d) => s + d.categories.length, 0) / loggedDotDays.length
+    : null;
 
   const milkTeaMap = new Map(
     milkTeaEntries.map((e) => [e.date, Math.round(e.count ?? 0)]),
@@ -445,41 +466,44 @@ export default async function Home() {
                 View log →
               </a>
             </div>
+          </div>
 
-            {/* Interactions card */}
-            <div className="rounded-[20px] bg-surface border border-border p-7 flex-1 max-w-sm">
-              <p className="text-xs font-mono text-muted uppercase tracking-widest mb-4">
-                Interactions
-              </p>
-              <div className="flex items-center gap-2 mb-1">
-                <Users size={18} className="text-accent shrink-0" />
-                <p className="text-lg font-bold font-heading text-text">
-                  People in my days
+          {/* Interactions: one dot per person per day */}
+          <div className="mt-6 rounded-[20px] bg-surface border border-border px-6 py-5">
+            <div className="flex items-start sm:items-center justify-between gap-4 mb-5">
+              <div className="min-w-0">
+                <p className="text-xs font-mono text-muted uppercase tracking-widest flex items-center gap-2">
+                  <Users size={14} className="text-accent shrink-0" />
+                  People in my days · last 30 days
+                </p>
+                <p className="text-sm text-muted mt-1.5">
+                  One dot per person I spent time with, coloured by where I know them from.
                 </p>
               </div>
-              <p className="text-sm text-muted mb-6">
-                Who I spend time with, by group, never by name.
-              </p>
-              <div className="flex gap-8 mb-7">
+              <a
+                href="/journal/interactions"
+                className="shrink-0 inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
+              >
+                View people →
+              </a>
+            </div>
+            <PeopleDotsStrip days={dotDays} id="people-scroll" />
+            <div className="flex flex-col-reverse sm:flex-row sm:items-end justify-between gap-4 mt-5">
+              <PeopleDotsLegend days={dotDays} />
+              <div className="flex gap-8 shrink-0">
                 <div>
                   <p className="text-2xl font-bold font-heading text-text leading-none">
-                    {peopleStats?.people.toLocaleString() ?? "—"}
+                    {peoplePerDay != null ? peoplePerDay.toFixed(1) : "—"}
                   </p>
-                  <p className="text-xs text-muted mt-1">people this year</p>
+                  <p className="text-xs text-muted mt-1">people a day</p>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-2xl font-bold font-heading text-text leading-none truncate">
+                <div>
+                  <p className="text-2xl font-bold font-heading text-text leading-none">
                     {topGroup?.name ?? "—"}
                   </p>
                   <p className="text-xs text-muted mt-1">top group, 90 days</p>
                 </div>
               </div>
-              <a
-                href="/journal/interactions"
-                className="inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
-              >
-                View log →
-              </a>
             </div>
           </div>
 

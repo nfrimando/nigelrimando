@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   CATEGORY_COLOR,
   CATEGORY_LABEL,
@@ -29,6 +29,21 @@ function presentCategories(data: MonthCategoryRow[]): LabelCategory[] {
   return CATEGORY_ORDER.filter((c) => data.some((r) => (r[c] ?? 0) > 0));
 }
 
+/** Dashed marker where logging switched from top 5 a day to everyone. */
+function switchLine(month: string | null) {
+  if (!month) return null;
+  return (
+    <ReferenceLine
+      x={month}
+      stroke="#66707A"
+      strokeDasharray="4 3"
+      strokeWidth={1.5}
+      ifOverflow="visible"
+      label={{ value: "logging everyone →", position: "top", fontSize: 10, fill: "#66707A", dx: 40 }}
+    />
+  );
+}
+
 export function CategoryLegend({ categories }: { categories: LabelCategory[] }) {
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1.5">
@@ -42,8 +57,9 @@ export function CategoryLegend({ categories }: { categories: LabelCategory[] }) 
   );
 }
 
-export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
-  const [mode, setMode] = useState<"count" | "share">("count");
+export function MonthlyCategoryChart({ data, switchMonth }: { data: MonthCategoryRow[]; switchMonth: string | null }) {
+  // Share by default: raw counts jump when logging switched to everyone.
+  const [mode, setMode] = useState<"count" | "share">("share");
   const cats = presentCategories(data);
   const chartData =
     mode === "count"
@@ -59,7 +75,7 @@ export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
       <div className="flex items-center justify-between flex-wrap gap-2">
         <CategoryLegend categories={cats} />
         <div className="inline-flex rounded-[10px] bg-[var(--surface-alt)] p-0.5" role="tablist">
-          {(["count", "share"] as const).map((m) => (
+          {(["share", "count"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -77,7 +93,7 @@ export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
       </div>
       <div className="h-56 -ml-2">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} barCategoryGap={1}>
+          <BarChart data={chartData} barCategoryGap={1} margin={{ top: 18 }}>
             <CartesianGrid vertical={false} stroke="#EFE8DF" />
             <XAxis dataKey="month" tickFormatter={(m: string) => monthLabel(m, true)} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={24} />
             <YAxis
@@ -86,6 +102,8 @@ export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
               axisLine={false}
               width={36}
               domain={mode === "share" ? [0, 100] : [0, "auto"]}
+              ticks={mode === "share" ? [0, 25, 50, 75, 100] : undefined}
+              allowDataOverflow={mode === "share"}
               tickFormatter={(v: number) => (mode === "share" ? `${v}%` : String(v))}
             />
             <Tooltip
@@ -126,6 +144,7 @@ export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
                 isAnimationActive={false}
               />
             ))}
+            {switchLine(switchMonth)}
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -133,7 +152,7 @@ export function MonthlyCategoryChart({ data }: { data: MonthCategoryRow[] }) {
   );
 }
 
-export function CircleChart({ data }: { data: CircleMonth[] }) {
+export function CircleChart({ data, switchMonth }: { data: CircleMonth[]; switchMonth: string | null }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-x-3 gap-y-1.5">
@@ -148,7 +167,7 @@ export function CircleChart({ data }: { data: CircleMonth[] }) {
       </div>
       <div className="h-52 -ml-2">
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={data}>
+          <ComposedChart data={data} margin={{ top: 18 }}>
             <CartesianGrid vertical={false} stroke="#EFE8DF" />
             <XAxis dataKey="month" tickFormatter={(m: string) => monthLabel(m, true)} tick={tickStyle} tickLine={false} axisLine={false} minTickGap={24} />
             <YAxis tick={tickStyle} tickLine={false} axisLine={false} width={36} allowDecimals={false} />
@@ -167,6 +186,7 @@ export function CircleChart({ data }: { data: CircleMonth[] }) {
               }}
             />
             <Bar dataKey="newPeople" fill={WARM} fillOpacity={0.55} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+            {switchLine(switchMonth)}
             <Line dataKey="people" stroke={ACCENT} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: "#FFFFFF", strokeWidth: 2 }} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>

@@ -8,6 +8,8 @@ import {
   CATEGORY_COLOR,
   CATEGORY_LABEL,
   CATEGORY_ORDER,
+  LOG_ALL_SINCE,
+  TOP_N_BEFORE,
   addDays,
   circleByMonth,
   daysBetween,
@@ -67,7 +69,7 @@ export default async function InteractionsJournalPage({ searchParams }: { search
 
   const sum = summary(items, from, today);
   const monthly = monthlyByCategory(items, groupInfo, months);
-  const board = groupRows(items, groupInfo, months).sort((a, b) => b.interactions - a.interactions);
+  const board = groupRows(items, groupInfo, months).sort((a, b) => b.share - a.share);
   const allGroups = range === "all" ? board : groupRows(allItems, groupInfo, allMonths);
   const eras = [...board].sort((a, b) => a.first.localeCompare(b.first) || b.interactions - a.interactions);
   const circle = circleByMonth(items, allItems, months);
@@ -75,6 +77,9 @@ export default async function InteractionsJournalPage({ searchParams }: { search
   const years = yearByYear(allItems, groupInfo, today).reverse();
   const facts = funFacts(items, allItems, board, allGroups, today);
   const maxBoard = Math.max(1, ...board.map((g) => g.share));
+  const switchInPeriod = from < LOG_ALL_SINCE && today >= LOG_ALL_SINCE;
+  const switchMonth = switchInPeriod ? LOG_ALL_SINCE.slice(0, 7) : null;
+  const switchLabel = shortDate(LOG_ALL_SINCE);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] px-4 py-8 sm:py-12">
@@ -107,16 +112,32 @@ export default async function InteractionsJournalPage({ searchParams }: { search
           </nav>
         </div>
 
+        {/* How it was logged */}
+        {from < LOG_ALL_SINCE && (
+          <div className="rounded-[16px] border border-[var(--border)] bg-[var(--surface-alt)]/60 px-4 py-3 flex gap-3 items-start">
+            <span className="mt-1.5 w-4 shrink-0 border-t-2 border-dashed border-[var(--text-muted)]" aria-hidden />
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              <span className="text-[var(--text)] font-medium">How this was logged:</span> until {shortDate(addDays(LOG_ALL_SINCE, -1))} I
+              only wrote down the top {TOP_N_BEFORE} people of each day. Since {switchLabel} I log everyone. Raw counts jump at that
+              point, so the charts compare <em>shares</em>, and the dashed line marks the switch.
+            </p>
+          </div>
+        )}
+
         {/* Stat cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
-          <StatCard label="Interactions" value={sum.interactions.toLocaleString()} sub={`since ${shortDate(from)}`} />
-          <StatCard label="People" value={sum.people.toLocaleString()} sub={`across ${sum.groupsActive} groups`} />
           <StatCard
             label="Days logged"
             value={sum.days.toLocaleString()}
-            sub={`${Math.round((sum.days / sum.periodDays) * 100)}% of ${sum.periodDays.toLocaleString()} days`}
+            sub={`${Math.round((sum.days / sum.periodDays) * 100)}% of days since ${shortDate(from)}`}
           />
-          <StatCard label="People per day" value={sum.avgPeoplePerDay.toFixed(1)} sub="on a logged day" />
+          <StatCard
+            label="People per day"
+            value={(sum.perDayEveryone ?? sum.avgPeoplePerDay).toFixed(1)}
+            sub={sum.perDayEveryone != null ? `since ${switchLabel}` : `top ${TOP_N_BEFORE} a day`}
+          />
+          <StatCard label="Different people" value={sum.people.toLocaleString()} sub="logged at least once" />
+          <StatCard label="Groups" value={sum.groupsActive.toLocaleString()} sub="where I know them from" />
           <StatCard
             label="Busiest day"
             value={sum.busiestDay ? `${sum.busiestDay.people} people` : "—"}
@@ -125,22 +146,27 @@ export default async function InteractionsJournalPage({ searchParams }: { search
           <StatCard
             label="Top group"
             value={board[0]?.name ?? "—"}
-            sub={board[0] ? `${Math.round(board[0].share * 100)}% of interactions` : undefined}
+            sub={board[0] ? `in ${Math.round(board[0].share * 100)}% of interactions` : undefined}
           />
         </div>
 
         {/* Monthly mix */}
         <Card title="Who fills my days" aside={<span className="text-[11px] text-[var(--text-muted)] font-mono">per month</span>}>
-          <MonthlyCategoryChart data={monthly} />
+          <MonthlyCategoryChart data={monthly} switchMonth={switchMonth} />
           <Footnote>
-            Someone in two groups counts half to each, so every bar adds up to the month&apos;s interactions.
+            Share shows each month&apos;s mix, which stays comparable across the logging switch. Count shows the raw number. Someone
+            in two groups counts half to each.
             {sum.ungrouped > 0 && ` ${sum.ungrouped} not yet grouped are left out.`}
           </Footnote>
         </Card>
 
         {/* Eras */}
-        <Card title="Eras" aside={<span className="text-[11px] text-[var(--text-muted)]">darker = busier month for that group</span>}>
-          <Eras rows={eras} months={months} />
+        <Card title="Eras" aside={<span className="text-[11px] text-[var(--text-muted)]">darker = bigger slice of that month</span>}>
+          <Eras rows={eras} months={months} switchMonth={switchMonth} />
+          <Footnote>
+            Each cell is the group&apos;s share of that month&apos;s interactions, scaled to the group&apos;s own best month, so eras
+            show regardless of how many people I logged. The numbers are all-time share.
+          </Footnote>
         </Card>
 
         {/* Fun facts */}
@@ -153,11 +179,11 @@ export default async function InteractionsJournalPage({ searchParams }: { search
               sub={`${facts.longestStreak.name} · ending ${shortDate(facts.longestStreak.end)}`}
             />
           )}
-          {facts.busiestMonth && (
+          {facts.logSwitch && (
             <Fact
-              label="Busiest month"
-              value={monthLabel(facts.busiestMonth.month)}
-              sub={`${facts.busiestMonth.interactions.toLocaleString()} interactions`}
+              label="Logging everyone"
+              value={`${Math.round(facts.logSwitch.before)} → ${facts.logSwitch.after.toFixed(1)} a day`}
+              sub={`people logged per day, before vs since ${switchLabel}`}
             />
           )}
           {facts.mostGroupsInDay && (
@@ -172,7 +198,7 @@ export default async function InteractionsJournalPage({ searchParams }: { search
               label="Fastest growing"
               color={CATEGORY_COLOR[facts.grower.category]}
               value={facts.grower.name}
-              sub={`${facts.grower.before.toLocaleString()} → ${facts.grower.now.toLocaleString()} interactions, last 12 months vs the 12 before`}
+              sub={`${Math.round(facts.grower.before * 100)}% → ${Math.round(facts.grower.now * 100)}% of interactions, last 12 months vs the 12 before`}
             />
           )}
           {facts.newest && (
@@ -200,7 +226,7 @@ export default async function InteractionsJournalPage({ searchParams }: { search
                 <thead>
                   <tr className="text-left text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
                     <th className="font-medium pb-2 px-1">Group</th>
-                    <th className="font-medium pb-2 px-1 text-right">Times</th>
+                    <th className="font-medium pb-2 px-1 text-right hidden sm:table-cell">Times</th>
                     <th className="font-medium pb-2 px-1 text-right hidden sm:table-cell">People</th>
                     <th className="font-medium pb-2 px-1 text-right hidden sm:table-cell">Days</th>
                     <th className="font-medium pb-2 px-1 w-[22%]">Share</th>
@@ -219,7 +245,7 @@ export default async function InteractionsJournalPage({ searchParams }: { search
                           </span>
                         </span>
                       </td>
-                      <td className="py-2 px-1 text-right font-mono text-xs">{g.interactions.toLocaleString()}</td>
+                      <td className="py-2 px-1 text-right font-mono text-xs hidden sm:table-cell">{g.interactions.toLocaleString()}</td>
                       <td className="py-2 px-1 text-right font-mono text-xs text-[var(--text-muted)] hidden sm:table-cell">{g.people}</td>
                       <td className="py-2 px-1 text-right font-mono text-xs text-[var(--text-muted)] hidden sm:table-cell">{g.days}</td>
                       <td className="py-2 px-1">
@@ -242,11 +268,17 @@ export default async function InteractionsJournalPage({ searchParams }: { search
               </table>
             </div>
           )}
+          <Footnote>Sorted by share of interactions. Times, people and days are raw counts, so recent groups get a boost from logging everyone.</Footnote>
         </Card>
 
         {/* Circle */}
         <Card title="My circle over time">
-          <CircleChart data={circle} />
+          <CircleChart data={circle} switchMonth={switchMonth} />
+          {switchMonth && (
+            <Footnote>
+              Before the dashed line only my top {TOP_N_BEFORE} a day were logged, so the circle looks smaller than it was.
+            </Footnote>
+          )}
         </Card>
 
         {/* Weekend split */}
@@ -289,7 +321,8 @@ export default async function InteractionsJournalPage({ searchParams }: { search
                       {y.partial && <span className="ml-2 text-[11px] font-sans font-normal text-[var(--text-muted)]">partial year</span>}
                     </p>
                     <p className="text-xs font-mono text-[var(--text-muted)]">
-                      {y.interactions.toLocaleString()} interactions · {y.people} people
+                      {y.people} people ·{" "}
+                      {y.logging === "top5" ? `top ${TOP_N_BEFORE} a day` : y.logging === "everyone" ? "everyone logged" : `everyone from ${switchLabel.replace(/, \d{4}$/, "")}`}
                     </p>
                   </div>
                   <div className="flex h-3 gap-[2px] rounded-full overflow-hidden">
@@ -309,7 +342,7 @@ export default async function InteractionsJournalPage({ searchParams }: { search
                         <span className="font-mono text-[10px] text-[var(--text-muted)]">{i + 1}</span>
                         <span className="w-2 h-2 rounded-full" style={{ backgroundColor: CATEGORY_COLOR[t.category] }} />
                         {t.name}
-                        <span className="font-mono text-[10px] text-[var(--text-muted)]">{t.interactions.toLocaleString()}</span>
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">{Math.round((t.interactions / y.interactions) * 100)}%</span>
                       </span>
                     ))}
                   </div>
@@ -324,9 +357,9 @@ export default async function InteractionsJournalPage({ searchParams }: { search
 }
 
 /** One row per group, one column per month. Opens scrolled to the newest month. */
-function Eras({ rows, months }: { rows: GroupRow[]; months: string[] }) {
+function Eras({ rows, months, switchMonth }: { rows: GroupRow[]; months: string[]; switchMonth: string | null }) {
   if (rows.length === 0) return <p className="text-sm text-[var(--text-muted)]">No interactions in this period.</p>;
-  const rowMax = rows.map((r) => Math.max(1, ...r.byMonth));
+  const rowMax = rows.map((r) => Math.max(0.0001, ...r.shareByMonth));
   const CELL_H = "h-[14px]";
   return (
     <div className="flex gap-2">
@@ -337,7 +370,9 @@ function Eras({ rows, months }: { rows: GroupRow[]; months: string[] }) {
             <span className="truncate text-[var(--text)]" title={r.name}>
               {r.name}
             </span>
-            <span className="font-mono text-[9px] text-[var(--text-muted)] shrink-0">{r.interactions.toLocaleString()}</span>
+            <span className="font-mono text-[9px] text-[var(--text-muted)] shrink-0">
+              {r.share >= 0.01 ? `${Math.round(r.share * 100)}%` : "<1%"}
+            </span>
           </span>
         ))}
       </div>
@@ -347,15 +382,21 @@ function Eras({ rows, months }: { rows: GroupRow[]; months: string[] }) {
           const i = months.indexOf(m);
           const mark = m.endsWith("-01") || i === 0 ? m.slice(0, 4) : "";
           return (
-            <div key={m} className="flex flex-col gap-[3px] shrink-0">
-              <span className="h-3 text-[9px] leading-3 text-[var(--text-muted)] whitespace-nowrap font-mono">{mark}</span>
+            <div
+              key={m}
+              className={`flex flex-col gap-[3px] shrink-0 ${m === switchMonth ? "pl-[3px] border-l-2 border-dashed border-[var(--text-muted)]/60" : ""}`}
+              title={m === switchMonth ? "Logging everyone from here" : undefined}
+            >
+              <span className="relative h-3 w-[11px]">
+                <span className="absolute left-0 top-0 text-[9px] leading-3 text-[var(--text-muted)] whitespace-nowrap font-mono">{mark}</span>
+              </span>
               {rows.map((r, ri) => {
-                const n = r.byMonth[i];
-                const lvl = n === 0 ? 0 : Math.max(1, Math.ceil((n / rowMax[ri]) * 4));
+                const share = r.shareByMonth[i];
+                const lvl = share === 0 ? 0 : Math.max(1, Math.ceil((share / rowMax[ri]) * 4));
                 return (
                   <span
                     key={r.id}
-                    title={`${r.name} · ${monthLabel(m)} · ${n} interaction${n === 1 ? "" : "s"}`}
+                    title={`${r.name} · ${monthLabel(m)} · ${Math.round(share * 100)}% of interactions`}
                     className={`w-[11px] ${CELL_H} rounded-[3px] ${lvl === 0 ? "bg-[var(--surface-alt)]" : ""}`}
                     style={lvl ? { backgroundColor: CATEGORY_COLOR[r.category], opacity: ALPHA[lvl] } : undefined}
                   />

@@ -299,8 +299,14 @@ should go through groups/categories.
   names and never sentiment. `loadPublicInteractionData()` (`lib/people-db.ts`) selects only ids, dates and label links;
   `lib/interactions-stats.ts` (client-safe) rolls labels up to top-level groups and counts an interaction in k groups as
   1/k toward stacked/share charts. Category colours (`CATEGORY_COLOR`, `CATEGORY_ORDER`) live there and were
-  colour-blind validated in that order. The homepage data journal has an Interactions card (people this year, top group
-  over 90 days).
+  colour-blind validated in that order.
+- **Logging changed on 2026-05-19** (`LOG_ALL_SINCE` in `lib/interactions-stats.ts`): before it only the day's top 5 people
+  were logged (exactly 5 rows a day, `rank` 1–5); from it on, everyone. Raw counts roughly double there, so public stats
+  compare eras with shares (monthly mix defaults to Share, Eras cells = share of the month, board sorted by share,
+  "fastest growing" by share points) and mark the switch with a dashed line. Don't headline raw totals.
+- **Homepage:** a full-width "People in my days" strip in the data journal (`components/PeopleDots.tsx`): last 30 days,
+  one dot per person coloured by category (closest tie wins: partner › family › school › work › community › hobby), plus
+  people a day and the top group over 90 days.
 
 ## Journal (`/admin/journal`)
 

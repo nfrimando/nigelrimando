@@ -26,6 +26,21 @@ export const CATEGORY_COLOR: Record<LabelCategory, string> = {
 };
 export { CATEGORY_LABEL };
 
+/**
+ * Logging changed on this date. Before it I logged only the top 5 people of each day (the old `rank` 1–5);
+ * from it on, everyone I interacted with. Raw counts jump at this line, so compare eras with shares, not totals.
+ */
+export const LOG_ALL_SINCE = "2026-05-19";
+export const TOP_N_BEFORE = 5;
+export type LoggingMode = "top5" | "everyone" | "mixed";
+
+/** Logging mode for a span of dates. */
+export function loggingMode(from: string, to: string): LoggingMode {
+  if (to < LOG_ALL_SINCE) return "top5";
+  if (from >= LOG_ALL_SINCE) return "everyone";
+  return "mixed";
+}
+
 // ── Dates (local parsing, never UTC) ─────────────────────────────────────────
 
 export function parseDate(s: string): Date {
@@ -125,6 +140,8 @@ export type Summary = {
   days: number;
   periodDays: number;
   avgPeoplePerDay: number;
+  /** Average people per logged day since logging everyone (null if the period has none of those days). */
+  perDayEveryone: number | null;
   busiestDay: { date: string; people: number } | null;
   groupsActive: number;
   ungrouped: number;
@@ -145,8 +162,14 @@ export function summary(items: Item[], from: string, to: string): Summary {
   });
   let busiestDay: Summary["busiestDay"] = null;
   let sumPeople = 0;
+  let afterDays = 0;
+  let afterPeople = 0;
   for (const [date, set] of perDay) {
     sumPeople += set.size;
+    if (date >= LOG_ALL_SINCE) {
+      afterDays++;
+      afterPeople += set.size;
+    }
     if (!busiestDay || set.size > busiestDay.people) busiestDay = { date, people: set.size };
   }
   return {
@@ -155,6 +178,7 @@ export function summary(items: Item[], from: string, to: string): Summary {
     days: perDay.size,
     periodDays: daysBetween(from, to) + 1,
     avgPeoplePerDay: perDay.size ? sumPeople / perDay.size : 0,
+    perDayEveryone: afterDays ? afterPeople / afterDays : null,
     busiestDay,
     groupsActive: groups.size,
     ungrouped,
@@ -185,6 +209,8 @@ export type GroupRow = GroupInfo & {
   last: string;
   /** Interactions per month, aligned to the `months` argument. */
   byMonth: number[];
+  /** Share of that month's interactions involving this group (0..1): fair across the logging change. */
+  shareByMonth: number[];
   /** Longest run of consecutive days with at least one interaction in this group. */
   longestStreak: { days: number; end: string };
 };
@@ -194,7 +220,10 @@ export function groupRows(items: Item[], groupInfo: Map<number, GroupInfo>, mont
   type Acc = { n: number; w: number; people: Set<number>; days: Set<string>; first: string; last: string; byMonth: number[] };
   const acc = new Map<number, Acc>();
   let weightedTotal = 0;
+  const monthTotal = months.map(() => 0);
   for (const it of items) {
+    const mi = monthIdx.get(it.date.slice(0, 7));
+    if (mi != null) monthTotal[mi]++;
     if (!it.groups.length) continue;
     weightedTotal++;
     for (const g of it.groups) {
@@ -208,7 +237,6 @@ export function groupRows(items: Item[], groupInfo: Map<number, GroupInfo>, mont
       if (it.personId != null) a.people.add(it.personId);
       a.days.add(it.date);
       a.last = it.date; // items are date-sorted
-      const mi = monthIdx.get(it.date.slice(0, 7));
       if (mi != null) a.byMonth[mi]++;
     }
   }
@@ -229,6 +257,7 @@ export function groupRows(items: Item[], groupInfo: Map<number, GroupInfo>, mont
       first: a.first,
       last: a.last,
       byMonth: a.byMonth,
+      shareByMonth: a.byMonth.map((n, i) => (monthTotal[i] ? n / monthTotal[i] : 0)),
       longestStreak: best,
     };
   });
@@ -284,6 +313,7 @@ export type YearRow = {
   byCategory: Partial<Record<LabelCategory, number>>;
   top: { name: string; category: LabelCategory; interactions: number }[];
   partial: boolean;
+  logging: LoggingMode;
 };
 
 export function yearByYear(items: Item[], groupInfo: Map<number, GroupInfo>, today: string): YearRow[] {
@@ -307,55 +337,74 @@ export function yearByYear(items: Item[], groupInfo: Map<number, GroupInfo>, tod
       .slice(0, 3)
       .map(([id, n]) => ({ name: groupInfo.get(id)!.name, category: groupInfo.get(id)!.category, interactions: n }));
     const partial = year === today.slice(0, 4) || (firstDate != null && year === firstDate.slice(0, 4) && firstDate.slice(5) > "01-07");
-    return { year, interactions: list.length, people: people.size, byCategory, top, partial };
+    return { year, interactions: list.length, people: people.size, byCategory, top, partial, logging: loggingMode(list[0].date, list[list.length - 1].date) };
   });
 }
 
 export type FunFacts = {
   longestStreak: { name: string; category: LabelCategory; days: number; end: string } | null;
-  busiestMonth: { month: string; interactions: number } | null;
+  /** People per logged day under each logging mode (from all history). */
+  logSwitch: { before: number; after: number } | null;
   mostGroupsInDay: { date: string; groups: number } | null;
+  /** Biggest gain in share of interactions, last 12 months vs the 12 before (shares, so the logging change cancels out). */
   grower: { name: string; category: LabelCategory; now: number; before: number } | null;
   newest: { name: string; category: LabelCategory; first: string } | null;
 };
 
 /**
- * Highlights for the period. `grower` compares the last 12 months with the 12 before (from all history);
- * `newest` is the group whose first-ever interaction is the most recent.
+ * Highlights for the period. `grower` and `logSwitch` use all history; `newest` is the group whose first-ever
+ * interaction is the most recent.
  */
 export function funFacts(items: Item[], allItems: Item[], groups: GroupRow[], allGroups: GroupRow[], today: string): FunFacts {
   const streak = [...groups].sort((a, b) => b.longestStreak.days - a.longestStreak.days)[0];
 
-  const perMonth = new Map<string, number>();
   const groupsPerDay = new Map<string, Set<number>>();
   for (const it of items) {
-    perMonth.set(it.date.slice(0, 7), (perMonth.get(it.date.slice(0, 7)) ?? 0) + 1);
     const s = groupsPerDay.get(it.date) ?? new Set<number>();
     it.groups.forEach((g) => s.add(g));
     groupsPerDay.set(it.date, s);
   }
-  const busiest = [...perMonth.entries()].sort((a, b) => b[1] - a[1])[0];
+  const eraDays = { before: new Set<string>(), after: new Set<string>() };
+  const eraCount = { before: 0, after: 0 };
+  for (const it of allItems) {
+    const era = it.date >= LOG_ALL_SINCE ? "after" : "before";
+    eraDays[era].add(it.date);
+    eraCount[era]++;
+  }
   const mostGroups = [...groupsPerDay.entries()].sort((a, b) => b[1].size - a[1].size || b[0].localeCompare(a[0]))[0];
 
   const yearAgo = addDays(today, -365);
   const twoYearsAgo = addDays(today, -730);
   const now = new Map<number, number>();
   const before = new Map<number, number>();
+  let nowTotal = 0;
+  let beforeTotal = 0;
   for (const it of allItems) {
-    const target = it.date > yearAgo ? now : it.date > twoYearsAgo ? before : null;
-    if (target) it.groups.forEach((g) => target.set(g, (target.get(g) ?? 0) + 1));
+    const isNow = it.date > yearAgo;
+    if (!isNow && it.date <= twoYearsAgo) continue;
+    const target = isNow ? now : before;
+    if (isNow) nowTotal++;
+    else beforeTotal++;
+    it.groups.forEach((g) => target.set(g, (target.get(g) ?? 0) + 1));
   }
-  const growerId = [...now.entries()].sort((a, b) => b[1] - (before.get(b[0]) ?? 0) - (a[1] - (before.get(a[0]) ?? 0)))[0]?.[0];
+  const shareNow = (g: number) => (nowTotal ? (now.get(g) ?? 0) / nowTotal : 0);
+  const shareBefore = (g: number) => (beforeTotal ? (before.get(g) ?? 0) / beforeTotal : 0);
+  const growerId = beforeTotal
+    ? [...now.keys()].sort((a, b) => shareNow(b) - shareBefore(b) - (shareNow(a) - shareBefore(a)))[0]
+    : undefined;
   const growerInfo = growerId != null ? allGroups.find((g) => g.id === growerId) : undefined;
   const newest = [...allGroups].sort((a, b) => b.first.localeCompare(a.first))[0];
 
   return {
     longestStreak: streak ? { name: streak.name, category: streak.category, days: streak.longestStreak.days, end: streak.longestStreak.end } : null,
-    busiestMonth: busiest ? { month: busiest[0], interactions: busiest[1] } : null,
+    logSwitch:
+      eraDays.before.size && eraDays.after.size
+        ? { before: eraCount.before / eraDays.before.size, after: eraCount.after / eraDays.after.size }
+        : null,
     mostGroupsInDay: mostGroups && mostGroups[1].size ? { date: mostGroups[0], groups: mostGroups[1].size } : null,
     grower:
-      growerInfo && growerId != null && (now.get(growerId) ?? 0) > (before.get(growerId) ?? 0)
-        ? { name: growerInfo.name, category: growerInfo.category, now: now.get(growerId) ?? 0, before: before.get(growerId) ?? 0 }
+      growerInfo && growerId != null && shareNow(growerId) > shareBefore(growerId)
+        ? { name: growerInfo.name, category: growerInfo.category, now: shareNow(growerId), before: shareBefore(growerId) }
         : null,
     newest: newest ? { name: newest.name, category: newest.category, first: newest.first } : null,
   };
