@@ -157,13 +157,13 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
       opponentRight: swaps.swapThem ? last.opponentLeft : last.opponentRight,
       gamesWon,
       gamesLost,
-      videoUrl: null,
+      videoUrl: defaults.videoUrl,
       notes: null,
     };
     setMatchLocal(match.id, (m) => ({ ...m, sets: [...m.sets, temp] }));
     const row = await call<PadelRow>("/api/admin/padel-sets", {
       method: "POST",
-      body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost, ...swaps }),
+      body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost, videoUrl: defaults.videoUrl, ...swaps }),
     });
     setMatchLocal(match.id, (m) => ({
       ...m,
@@ -191,7 +191,14 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
   /** Show the new match right away (faded until saved); on failure bring the draft back. */
   async function createMatch(d: Draft, gamesWon: number, gamesLost: number) {
     if (!isComplete(d.lineup)) return;
-    const set = { gamesWon, gamesLost, venue: defaults.venue, format: defaults.format, courtNumber: defaults.courtNumber };
+    const set = {
+      gamesWon,
+      gamesLost,
+      venue: defaults.venue,
+      format: defaults.format,
+      courtNumber: defaults.courtNumber,
+      videoUrl: defaults.videoUrl,
+    };
     const id = --tempId.current;
     const temp: MatchGroup = {
       id,
@@ -204,7 +211,6 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
           setNumber: 1,
           ...lineupToColumns(d.lineup),
           ...set,
-          videoUrl: null,
           notes: null,
           type: d.type,
         },
@@ -220,6 +226,30 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     if (!res) {
       setDraft(d);
       toast("Couldn’t save the match. Try again.", { tone: "error" });
+    }
+  }
+
+  /**
+   * Set (or clear) the day's shared video. Sets still on the old day video (or with none, when there was
+   * none) follow it; a set with its own different video keeps it. New sets inherit it.
+   */
+  async function setDayVideo(next: string | null) {
+    const from = defaults.videoUrl;
+    if (next === from) return;
+    setDefaults((d) => ({ ...d, videoUrl: next }));
+    const before = detail;
+    setDetail((d) => ({
+      ...d,
+      matches: d.matches.map((m) => ({ ...m, sets: m.sets.map((s) => (s.videoUrl === from ? { ...s, videoUrl: next } : s)) })),
+    }));
+    const res = await call<{ updated: number }>(`/api/admin/padel/days/${date}`, {
+      method: "PATCH",
+      body: JSON.stringify({ video: { from, to: next } }),
+    });
+    if (!res) {
+      setDetail(before);
+      setDefaults((d) => ({ ...d, videoUrl: from }));
+      toast("Couldn’t update the video. Try again.", { tone: "error" });
     }
   }
 
@@ -287,7 +317,12 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
             className="mt-0.5 w-full flex items-center gap-2 text-left text-xs text-[var(--text-muted)] min-h-7"
           >
             <span className="truncate flex-1">
-              {[defaults.venue ?? "No venue", defaults.format, defaults.courtNumber ? `Ct ${defaults.courtNumber}` : null]
+              {[
+                defaults.venue ?? "No venue",
+                defaults.format,
+                defaults.courtNumber ? `Ct ${defaults.courtNumber}` : null,
+                defaults.videoUrl ? "▶ Video" : null,
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -336,6 +371,20 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
               <p className="col-span-2 text-[11px] text-[var(--text-muted)]">
                 Defaults for new matches. Each set keeps its own venue, format and court.
               </p>
+              <input
+                type="url"
+                inputMode="url"
+                aria-label="Video for all sets"
+                key={`video-${defaults.videoUrl}`}
+                defaultValue={defaults.videoUrl ?? ""}
+                onBlur={(e) => setDayVideo(e.target.value.trim() || null)}
+                className={`${smallInput} col-span-2 mt-1`}
+                placeholder="Video for all sets (e.g. YouTube link)"
+              />
+              <p className="col-span-2 text-[11px] text-[var(--text-muted)]">
+                Every set without its own video gets this one, new sets too. Change or remove it for one set from
+                that set.
+              </p>
             </div>
           )}
           <datalist id="padel-venues">
@@ -352,6 +401,7 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
             index={i}
             nameOf={nameOf}
             formats={detail.formats}
+            dayVideo={defaults.videoUrl}
             onType={(type) => patchMatch(m.id, { type })}
             onSwapSides={() => patchMatch(m.id, { swapSides: true })}
             onSwapOpponents={() => patchMatch(m.id, { swapOpponents: true })}
@@ -444,6 +494,7 @@ function MatchCard({
   index,
   nameOf,
   formats,
+  dayVideo,
   onType,
   onSwapSides,
   onSwapOpponents,
@@ -458,6 +509,7 @@ function MatchCard({
   index: number;
   nameOf: (id: number | undefined) => string | undefined;
   formats: string[];
+  dayVideo: string | null;
   onType: (t: PadelMatchType) => void;
   onSwapSides: () => void;
   onSwapOpponents: () => void;
@@ -580,6 +632,7 @@ function MatchCard({
           key={selected.id}
           set={selected}
           formats={formats}
+          dayVideo={dayVideo}
           nameOf={nameOf}
           onSwap={(sw) => onSwapSet(selected, sw)}
           onPatch={(p) => onPatchSet(selected, p)}
@@ -698,6 +751,7 @@ function SwapButton({ onClick, label }: { onClick: () => void; label: string }) 
 function SetDetail({
   set,
   formats,
+  dayVideo,
   nameOf,
   onSwap,
   onPatch,
@@ -706,6 +760,7 @@ function SetDetail({
 }: {
   set: PadelRow;
   formats: string[];
+  dayVideo: string | null;
   nameOf: (id: number | undefined) => string | undefined;
   onSwap: (swaps: Partial<Swaps>) => void;
   onPatch: (p: SetPatch) => void;
@@ -759,13 +814,22 @@ function SetDetail({
         <input aria-label="Notes" placeholder="Notes" className={`${smallInput} col-span-2`} key={`notes-${set.notes}`} {...text("notes")} />
       </div>
       <div className="flex items-center justify-between">
-        {set.videoUrl ? (
-          <a href={set.videoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[var(--accent)] hover:underline min-h-7 inline-flex items-center">
-            ▶ Open video
-          </a>
-        ) : (
-          <span />
-        )}
+        <div className="flex items-center gap-3">
+          {set.videoUrl ? (
+            <>
+              <a href={set.videoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[var(--accent)] hover:underline min-h-7 inline-flex items-center">
+                ▶ Open video
+              </a>
+              <button onClick={() => onPatch({ videoUrl: null })} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-7 px-1">
+                Remove video
+              </button>
+            </>
+          ) : dayVideo ? (
+            <button onClick={() => onPatch({ videoUrl: dayVideo })} className="text-xs text-[var(--accent)] hover:underline min-h-7 px-1">
+              + Day video
+            </button>
+          ) : null}
+        </div>
         <button onClick={onDelete} className="text-xs text-[var(--text-muted)] hover:text-red-500 min-h-7 px-1">
           Delete set
         </button>

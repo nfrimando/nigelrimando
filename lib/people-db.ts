@@ -72,3 +72,18 @@ export async function currentLabelsByPerson(date: string): Promise<Map<number, L
   }
   return out;
 }
+
+/**
+ * Everything the public /journal/interactions page needs. Never selects names, notes or sentiment:
+ * person ids are only used for distinct counts and stay on the server.
+ */
+export async function loadPublicInteractionData() {
+  const [groups, rows, links] = await Promise.all([
+    loadGroupMap(),
+    db.all<{ id: number; date: string; personId: number | null }>(sql`
+      SELECT id, entry_date AS date, person_id AS personId FROM interactions ORDER BY entry_date, id`),
+    db.all<{ interactionId: number; labelId: number }>(sql`
+      SELECT interaction_id AS interactionId, label_id AS labelId FROM interaction_labels`),
+  ]);
+  return { groups, rows, links };
+}

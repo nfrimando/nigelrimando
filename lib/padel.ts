@@ -135,7 +135,8 @@ export async function pickerPeople(): Promise<PickerPerson[]> {
   }));
 }
 
-export type DayDefaults = { venue: string | null; format: string | null; courtNumber: string | null };
+/** videoUrl = the day's shared video: new sets get it, and it fills sets without one. */
+export type DayDefaults = { venue: string | null; format: string | null; courtNumber: string | null; videoUrl: string | null };
 
 export type PadelDayDetail = {
   date: string;
@@ -146,6 +147,19 @@ export type PadelDayDetail = {
   formats: string[];
   defaults: DayDefaults;
 };
+
+/**
+ * The day's shared video: the URL on at least half of its sets. Usually one recording covers the whole
+ * session; a URL on only a set or two is that set's own clip, not a day default.
+ */
+function dayVideo(rows: { videoUrl: string | null }[]): string | null {
+  const counts = new Map<string, number>();
+  for (const r of rows) if (r.videoUrl) counts.set(r.videoUrl, (counts.get(r.videoUrl) ?? 0) + 1);
+  let best: string | null = null;
+  let n = 0;
+  for (const [url, c] of counts) if (c > n) [best, n] = [url, c];
+  return best && n * 2 >= rows.length ? best : null;
+}
 
 export async function getPadelDay(date: string): Promise<PadelDayDetail> {
   const [rows, people, meMap, venueRows, formatRows] = await Promise.all([
@@ -179,7 +193,7 @@ export async function getPadelDay(date: string): Promise<PadelDayDetail> {
     me: meMap.get(MY_PERSON_ID) ?? null,
     venues: venueRows.map((v) => v.venue!),
     formats,
-    defaults: { venue: lastToday?.venue ?? null, format: lastToday?.format ?? null, courtNumber: null },
+    defaults: { venue: lastToday?.venue ?? null, format: lastToday?.format ?? null, courtNumber: null, videoUrl: dayVideo(rows) },
   };
 }
 

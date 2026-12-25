@@ -294,6 +294,13 @@ should go through groups/categories.
   unused) from that sheet or Persons tab → "Groups"; Persons filters roll up to parent groups. Persons tab has
   checkboxes + a "Group…" bar for bulk add/remove (`POST /api/admin/person-labels/bulk`). Group edits are optimistic
   (rows patch in place, revert on error); never refetch with a loading state that unmounts the list (it resets scroll).
+- **Public page:** `/journal/interactions` (`range=all|1y`, default `all`) shows group-level stats only: monthly mix by
+  category, an "Eras" group × month grid, groups board, circle size, weekend split, year by year, fun facts. Never
+  names and never sentiment. `loadPublicInteractionData()` (`lib/people-db.ts`) selects only ids, dates and label links;
+  `lib/interactions-stats.ts` (client-safe) rolls labels up to top-level groups and counts an interaction in k groups as
+  1/k toward stacked/share charts. Category colours (`CATEGORY_COLOR`, `CATEGORY_ORDER`) live there and were
+  colour-blind validated in that order. The homepage data journal has an Interactions card (people this year, top group
+  over 90 days).
 
 ## Journal (`/admin/journal`)
 
@@ -374,6 +381,7 @@ app/
     padel/                   ← padel analytics
     habits/                  ← habit tracker
     ebike/                   ← e-bike rides (mode='ebike')
+    interactions/            ← who fills my days, by group (no names, no sentiment)
   api/
     admin/*                  ← CRUD routes (session-protected)
     journal/*                ← data queries
@@ -393,6 +401,7 @@ lib/
   transport-input.ts         ← trip/charge payload validation (server)
   people.ts                  ← label categories, sentiments, labelsAt (client-safe)
   people-db.ts               ← label loaders via the interaction_labels view (server)
+  interactions-stats.ts      ← public group-level interaction stats + category colours (client-safe)
   padel.ts                   ← padel DB loaders (re-exports padel-core)
   content-stream.ts          ← Medium + thoughts aggregator
   sources/

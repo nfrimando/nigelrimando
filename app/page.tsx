@@ -2,11 +2,11 @@ import Image from "next/image";
 import Nav from "@/components/Nav";
 import ProjectCard from "@/components/ProjectCard";
 import { db } from "@/lib/db";
-import { sets, padelSets, transports, habitEntries } from "@/lib/schema";
-import { count, desc, eq, sql } from "drizzle-orm";
+import { sets, padelSets, transports, habitEntries, interactions } from "@/lib/schema";
+import { count, desc, eq, gte, sql } from "drizzle-orm";
 
 export const revalidate = 3600;
-import { Dumbbell } from "lucide-react";
+import { Dumbbell, Users } from "lucide-react";
 import { getContentStream } from "@/lib/content-stream";
 import type { ContentItem } from "@/lib/content-stream";
 import StreamScroller from "@/components/StreamScroller";
@@ -116,7 +116,12 @@ function daysSince(dateStr: string | null): string {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default async function Home() {
-  const [stream, [gymStats], [padelStats], [ebikeStats], milkTeaEntries] =
+  const todayPH = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+  const [py, pm, pd] = todayPH.split("-").map(Number);
+  const d90 = new Date(py, pm - 1, pd - 90);
+  const since90 = `${d90.getFullYear()}-${String(d90.getMonth() + 1).padStart(2, "0")}-${String(d90.getDate()).padStart(2, "0")}`;
+
+  const [stream, [gymStats], [padelStats], [ebikeStats], milkTeaEntries, [peopleStats], [topGroup]] =
     await Promise.all([
       getContentStream(),
       db
@@ -147,17 +152,25 @@ export default async function Home() {
         .where(eq(habitEntries.habitId, 14))
         .orderBy(desc(habitEntries.date))
         .limit(21),
+      // Groups only on public pages: never select person names.
+      db
+        .select({ people: sql<number>`COUNT(DISTINCT ${interactions.personId})` })
+        .from(interactions)
+        .where(gte(interactions.entryDate, `${py}-01-01`)),
+      db.all<{ name: string }>(sql`
+        SELECT r.name, COUNT(DISTINCT il.interaction_id) AS n
+        FROM interaction_labels il
+        JOIN label_ancestors a ON a.label_id = il.label_id
+        JOIN relationship_labels r ON r.id = a.ancestor_id AND r.parent_id IS NULL
+        WHERE il.entry_date >= ${since90}
+        GROUP BY r.id ORDER BY n DESC LIMIT 1`),
     ]);
 
-  const todayStr = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Manila",
-  }).format(new Date());
-  const [ty, tm, td] = todayStr.split("-").map(Number);
   const milkTeaMap = new Map(
     milkTeaEntries.map((e) => [e.date, Math.round(e.count ?? 0)]),
   );
   const milkTeaDays = Array.from({ length: 21 }, (_, i) => {
-    const d = new Date(ty, tm - 1, td - (20 - i));
+    const d = new Date(py, pm - 1, pd - (20 - i));
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { date: dateStr, count: milkTeaMap.get(dateStr) ?? 0 };
   });
@@ -427,6 +440,42 @@ export default async function Home() {
               </div>
               <a
                 href="/journal/ebike"
+                className="inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
+              >
+                View log →
+              </a>
+            </div>
+
+            {/* Interactions card */}
+            <div className="rounded-[20px] bg-surface border border-border p-7 flex-1 max-w-sm">
+              <p className="text-xs font-mono text-muted uppercase tracking-widest mb-4">
+                Interactions
+              </p>
+              <div className="flex items-center gap-2 mb-1">
+                <Users size={18} className="text-accent shrink-0" />
+                <p className="text-lg font-bold font-heading text-text">
+                  People in my days
+                </p>
+              </div>
+              <p className="text-sm text-muted mb-6">
+                Who I spend time with, by group, never by name.
+              </p>
+              <div className="flex gap-8 mb-7">
+                <div>
+                  <p className="text-2xl font-bold font-heading text-text leading-none">
+                    {peopleStats?.people.toLocaleString() ?? "—"}
+                  </p>
+                  <p className="text-xs text-muted mt-1">people this year</p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-2xl font-bold font-heading text-text leading-none truncate">
+                    {topGroup?.name ?? "—"}
+                  </p>
+                  <p className="text-xs text-muted mt-1">top group, 90 days</p>
+                </div>
+              </div>
+              <a
+                href="/journal/interactions"
                 className="inline-block px-4 py-2 rounded-[14px] bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors duration-[180ms]"
               >
                 View log →
