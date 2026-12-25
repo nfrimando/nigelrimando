@@ -280,7 +280,9 @@ should go through groups/categories.
   chip each, all in one save. "N people without a group" opens a one-time queue (most-seen first, "Padel" pre-selected
   for padel players). A person's Groups sheet: tap a group to add it (since always, or "from a date…"), ⋯ → "Left on…"
   or "Remove (mistake)". Groups are managed (add, subgroup, rename, move inside, recategorise, retire, delete when
-  unused) from that sheet or Persons tab → "Groups"; Persons filters roll up to parent groups.
+  unused) from that sheet or Persons tab → "Groups"; Persons filters roll up to parent groups. Persons tab has
+  checkboxes + a "Group…" bar for bulk add/remove (`POST /api/admin/person-labels/bulk`). Group edits are optimistic
+  (rows patch in place, revert on error); never refetch with a loading state that unmounts the list (it resets scroll).
 
 ## Journal (`/admin/journal`)
 

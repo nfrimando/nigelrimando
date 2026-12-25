@@ -257,7 +257,13 @@ export default function InteractionsSection() {
           onLabels={(p) => setLabelPerson(p)}
         />
       )}
-      {labelPerson && <PersonLabelSheet person={labelPerson} onClose={() => setLabelPerson(null)} onChanged={refresh} />}
+      {labelPerson && <PersonLabelSheet
+          person={labelPerson}
+          onClose={() => {
+            setLabelPerson(null);
+            refresh();
+          }}
+        />}
       {showQueue && (
         <LabelQueueSheet
           onClose={() => {

@@ -3,199 +3,167 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Person } from "@/lib/schema";
 import type { PersonWithMeta } from "@/app/api/admin/persons/route";
-import { LabelQueueSheet, ManageLabelsSheet, PersonLabelSheet, chip, useLabels } from "./people-ui";
-import { descendantIds, groupTree } from "@/lib/people";
+import type { PersonLabelSpan } from "@/app/api/admin/persons/[id]/labels/route";
+import { Avatar, BulkGroupSheet, LabelQueueSheet, ManageLabelsSheet, PersonLabelSheet, chip, useLabels } from "./people-ui";
+import { Sheet, Spinner, formatDay, inputClass, labelClass, primaryBtn, secondaryBtn } from "./ui";
+import { descendantIds, groupPath, groupTree, labelsAt, todayPH } from "@/lib/people";
 
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
+type Draft = { name: string; nickname: string; imageUrl: string };
+const draftOf = (p: Person): Draft => ({ name: p.name, nickname: p.nickname ?? "", imageUrl: p.imageUrl ?? "" });
+
+/** Name / nickname / photo fields, shared by "New person" and the Person sheet. */
+function DetailsFields({ draft, onChange, onSubmit }: { draft: Draft; onChange: (d: Draft) => void; onSubmit: () => void }) {
+  const enter = (e: React.KeyboardEvent) => e.key === "Enter" && onSubmit();
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
-    >
-      <div
-        className="bg-[var(--surface)] rounded-[20px] shadow-lg w-full max-w-sm p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="font-heading font-bold text-lg text-[var(--text)] mb-4">{title}</h2>
-        {children}
+    <div className="flex flex-col gap-3">
+      <label className="flex flex-col gap-1.5">
+        <span className={labelClass}>Name</span>
+        <input value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} onKeyDown={enter} placeholder="Full name" className={inputClass} />
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className={labelClass}>Nickname</span>
+          <input value={draft.nickname} onChange={(e) => onChange({ ...draft, nickname: e.target.value })} onKeyDown={enter} placeholder="Optional" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className={labelClass}>Photo URL</span>
+          <input value={draft.imageUrl} onChange={(e) => onChange({ ...draft, imageUrl: e.target.value })} onKeyDown={enter} placeholder="https://…" className={inputClass} />
+        </label>
       </div>
     </div>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-xs uppercase tracking-wide text-[var(--text-muted)]">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full px-3 py-2 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]";
-const submitClass =
-  "px-4 py-2 rounded-[14px] bg-[var(--accent)] text-white text-sm font-medium hover:bg-[var(--accent-hover)] transition-colors";
-const cancelClass =
-  "px-4 py-2 rounded-[14px] bg-[var(--surface-alt)] text-[var(--text-muted)] text-sm font-medium hover:text-[var(--text)] transition-colors";
-const inlineInputClass =
-  "px-2 py-[7px] rounded-[10px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-sm focus:outline-none focus:ring-1 focus:ring-[var(--accent)] w-full";
-
-type EditState = {
-  name: string;
-  nickname: string;
-  imageUrl: string;
-};
-
 export default function PersonsSection() {
   const [persons, setPersons] = useState<PersonWithMeta[]>([]);
   const { labels, reload: reloadLabels } = useLabels();
+  const [loaded, setLoaded] = useState(false);
   const [labelFilter, setLabelFilter] = useState<number | "none" | null>(null);
-  const [labelPerson, setLabelPerson] = useState<PersonWithMeta | null>(null);
+  const [search, setSearch] = useState("");
+  // People grouped while a filter is on stay visible (instead of vanishing from "No group") until the filter changes.
+  const [keep, setKeep] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [flash, setFlash] = useState("");
+  const [error, setError] = useState("");
+
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [showBulk, setShowBulk] = useState(false);
   const [showManage, setShowManage] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
-  const [fetching, setFetching] = useState(false);
-  const [deleteError, setDeleteError] = useState<{ id: number; message: string } | null>(null);
-  const [search, setSearch] = useState("");
-  const [committedSearch, setCommittedSearch] = useState("");
 
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addName, setAddName] = useState("");
-  const [addNickname, setAddNickname] = useState("");
-  const [addImageUrl, setAddImageUrl] = useState("");
-  const [addError, setAddError] = useState("");
-  const [addLoading, setAddLoading] = useState(false);
-
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editState, setEditState] = useState<EditState>({ name: "", nickname: "", imageUrl: "" });
-  const [editLoading, setEditLoading] = useState(false);
-  const [saveError, setSaveError] = useState("");
-
+  // Refetches in place: the list never unmounts, so the scroll position stays put.
   async function fetchPersons() {
-    setFetching(true);
     try {
       const res = await fetch("/api/admin/persons?with=meta");
-      const json = await res.json();
-      setPersons(json);
+      if (res.ok) setPersons(await res.json());
     } finally {
-      setFetching(false);
+      setLoaded(true);
     }
   }
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
     fetchPersons();
   }, []);
 
-  async function handleAdd() {
-    setAddError("");
-    if (!addName.trim()) {
-      setAddError("Name is required");
+  function showError(message: string) {
+    setError(message);
+    setTimeout(() => setError(""), 4000);
+  }
+
+  function changeFilter(next: number | "none" | null) {
+    setLabelFilter(next);
+    setKeep(new Set());
+  }
+
+  /** A person's groups changed in their sheet: patch just that row. */
+  function applySpans(personId: number, spans: PersonLabelSpan[]) {
+    const tags = labelsAt(spans, todayPH()).map((s) => ({ labelId: s.labelId, name: s.name, category: s.category }));
+    setPersons((prev) => prev.map((p) => (p.id === personId ? { ...p, labels: tags } : p)));
+    setKeep((k) => new Set(k).add(personId));
+  }
+
+  /** Bulk add/remove, optimistic: rows update now, revert if the save fails. */
+  async function applyBulk(labelId: number, action: "add" | "remove", groups: typeof labels) {
+    const ids = [...selected];
+    const before = persons;
+    const g = groups.find((x) => x.id === labelId);
+    const tag = { labelId, name: groupPath(groups, labelId), category: g?.category ?? "other" };
+    setPersons((prev) =>
+      prev.map((p) => {
+        if (!selected.has(p.id)) return p;
+        const has = p.labels.some((l) => l.labelId === labelId);
+        if (action === "add") return has ? p : { ...p, labels: [...p.labels, tag] };
+        return { ...p, labels: p.labels.filter((l) => l.labelId !== labelId) };
+      }),
+    );
+    setKeep((k) => new Set([...k, ...ids]));
+    setFlash(`${action === "add" ? "Added to" : "Removed from"} ${tag.name} · ${ids.length} ${ids.length === 1 ? "person" : "people"}`);
+    const res = await fetch("/api/admin/person-labels/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ labelId, personIds: ids, action }),
+    });
+    if (!res.ok) {
+      setPersons(before);
+      setFlash("");
+      showError((await res.json().catch(() => ({}))).error ?? "Couldn’t save. Changes reverted.");
       return;
     }
-    setAddLoading(true);
-    try {
-      const res = await fetch("/api/admin/persons", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: addName.trim(), nickname: addNickname.trim(), imageUrl: addImageUrl.trim() }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        setAddError(err.error ?? "Failed to add person");
-        return;
-      }
-      setAddName("");
-      setAddNickname("");
-      setAddImageUrl("");
-      setShowAddModal(false);
-      fetchPersons();
-    } finally {
-      setAddLoading(false);
-    }
+    reloadLabels(); // people counts in the group manager
   }
 
-  function startEdit(person: Person) {
-    setEditingId(person.id);
-    setEditState({
-      name: person.name,
-      nickname: person.nickname ?? "",
-      imageUrl: person.imageUrl ?? "",
+  /** Optimistic details save; reverts on error. */
+  async function saveDetails(id: number, draft: Draft): Promise<boolean> {
+    const before = persons.find((p) => p.id === id);
+    if (!before) return false;
+    const next = { name: draft.name.trim(), nickname: draft.nickname.trim() || null, imageUrl: draft.imageUrl.trim() || null };
+    setPersons((prev) => prev.map((p) => (p.id === id ? { ...p, ...next } : p)));
+    const res = await fetch(`/api/admin/persons/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: next.name, nickname: next.nickname ?? "", imageUrl: next.imageUrl ?? "" }),
     });
-    setDeleteError(null);
-  }
-
-  async function saveEdit(id: number) {
-    if (!editState.name.trim()) return;
-    const originalPerson = persons.find((p) => p.id === id)!;
-    const optimistic: PersonWithMeta = {
-      ...originalPerson,
-      name: editState.name.trim(),
-      nickname: editState.nickname.trim() || null,
-      imageUrl: editState.imageUrl.trim() || null,
-    };
-    setPersons((prev) => prev.map((p) => (p.id === id ? optimistic : p)));
-    setEditingId(null);
-    setEditLoading(true);
-    try {
-      const res = await fetch(`/api/admin/persons/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editState.name.trim(),
-          nickname: editState.nickname.trim(),
-          imageUrl: editState.imageUrl.trim(),
-        }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setPersons((prev) => prev.map((p) => (p.id === id ? { ...p, ...(updated as Person) } : p)));
-      } else {
-        setPersons((prev) => prev.map((p) => (p.id === id ? originalPerson : p)));
-        setEditingId(id);
-        setSaveError("Failed to save. Changes reverted.");
-        setTimeout(() => setSaveError(""), 3000);
-      }
-    } finally {
-      setEditLoading(false);
-    }
-  }
-
-  async function handleDelete(id: number, name: string) {
-    setDeleteError(null);
-    if (!confirm(`Delete "${name}"?`)) return;
-    const res = await fetch(`/api/admin/persons/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      setPersons((prev) => prev.filter((p) => p.id !== id));
-    } else {
-      const err = await res.json();
-      setDeleteError({ id, message: err.error ?? "Failed to delete" });
-    }
-  }
-
-  function commitSearch(q: string) {
-    const trimmed = q.trim();
-    if (trimmed.length === 0 || trimmed.length >= 3) {
-      setCommittedSearch(trimmed);
-    }
-  }
-
-  const filtered = persons.filter((p) => {
-    if (labelFilter === "none" && (p.labels.length > 0 || p.interactions === 0)) return false;
-    if (typeof labelFilter === "number" && !p.labels.some((l) => l.labelId === labelFilter || descendantIds(labels, labelFilter).has(l.labelId)))
+    if (!res.ok) {
+      setPersons((prev) => prev.map((p) => (p.id === id ? before : p)));
+      showError((await res.json().catch(() => ({}))).error ?? "Couldn’t save. Changes reverted.");
       return false;
-    if (!committedSearch) return true;
-    const q = committedSearch.toLowerCase();
+    }
+    return true;
+  }
+
+  async function deletePerson(p: PersonWithMeta) {
+    if (!confirm(`Delete ${p.name}?`)) return;
+    const res = await fetch(`/api/admin/persons/${p.id}`, { method: "DELETE" });
+    if (!res.ok) return showError((await res.json().catch(() => ({}))).error ?? "Couldn’t delete.");
+    setOpenId(null);
+    setPersons((prev) => prev.filter((x) => x.id !== p.id));
+    setSelected((s) => {
+      const n = new Set(s);
+      n.delete(p.id);
+      return n;
+    });
+  }
+
+  function toggleSelect(id: number) {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  const q = search.trim().toLowerCase();
+  const filterSubtree = typeof labelFilter === "number" ? descendantIds(labels, labelFilter) : new Set<number>();
+  const filtered = persons.filter((p) => {
+    const kept = keep.has(p.id);
+    if (!kept && labelFilter === "none" && (p.labels.length > 0 || p.interactions === 0)) return false;
+    if (!kept && typeof labelFilter === "number" && !p.labels.some((l) => l.labelId === labelFilter || filterSubtree.has(l.labelId)))
+      return false;
+    if (!q) return true;
     return p.name.toLowerCase().includes(q) || (p.nickname ?? "").toLowerCase().includes(q);
   });
+
   // People per group, rolled up: someone in "Accenture › Data team" also counts under "Accenture".
   const labelCounts = useMemo(() => {
     const byId = new Map(labels.map((l) => [l.id, l]));
@@ -208,52 +176,47 @@ export default function PersonsSection() {
     return m;
   }, [persons, labels]);
   const unlabelled = persons.filter((p) => p.labels.length === 0 && p.interactions > 0).length;
-  const afterLabels = () => {
+  const allVisibleSelected = filtered.length > 0 && filtered.every((p) => selected.has(p.id));
+  const heldBySelected = new Set(persons.filter((p) => selected.has(p.id)).flatMap((p) => p.labels.map((l) => l.labelId)));
+  const open = persons.find((p) => p.id === openId) ?? null;
+
+  const afterManage = () => {
     fetchPersons();
     reloadLabels();
   };
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">{persons.length} persons</h2>
+      <div className="flex items-center justify-between gap-2 mb-4">
+        <h2 className="text-sm font-medium text-[var(--text-muted)]">
+          {persons.length} people
+          {unlabelled > 0 && <span className="hidden sm:inline"> · {unlabelled} without a group</span>}
+        </h2>
         <div className="flex items-center gap-2">
-        <button onClick={() => setShowManage(true)} className={cancelClass}>
-          Groups
-        </button>
-        <button
-          onClick={() => { setShowAddModal(true); setAddName(""); setAddNickname(""); setAddImageUrl(""); setAddError(""); }}
-          className={submitClass}
-        >
-          + Add Person
-        </button>
+          <button onClick={() => setShowManage(true)} className={secondaryBtn}>
+            Groups
+          </button>
+          <button onClick={() => setAdding(true)} className={primaryBtn}>
+            + Person
+          </button>
         </div>
       </div>
 
-      {saveError && <p className="text-sm text-red-500 mb-3">{saveError}</p>}
-      <div className="mb-3">
-        <input
-          className={inputClass}
-          placeholder="Search by name or nickname…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onBlur={(e) => commitSearch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") commitSearch(search); }}
-        />
-      </div>
+      <input className={`${inputClass} mb-3`} placeholder="Search by name or nickname…" value={search} onChange={(e) => setSearch(e.target.value)} />
 
       <div className="flex gap-1.5 overflow-x-auto scrollbar-none mb-3 -mx-1 px-1">
-        <button onClick={() => setLabelFilter(null)} className={`${chip(labelFilter === null)} shrink-0`}>
+        <button onClick={() => changeFilter(null)} className={`${chip(labelFilter === null)} shrink-0`}>
           All
         </button>
-        <button onClick={() => setLabelFilter(labelFilter === "none" ? null : "none")} className={`${chip(labelFilter === "none")} shrink-0`}>
+        <button onClick={() => changeFilter(labelFilter === "none" ? null : "none")} className={`${chip(labelFilter === "none")} shrink-0`}>
           No group <span className="opacity-60 font-mono">{unlabelled}</span>
         </button>
         {groupTree(labels)
           .filter((l) => labelCounts.get(l.id))
           .map((l) => (
-            <button key={l.id} onClick={() => setLabelFilter(labelFilter === l.id ? null : l.id)} className={`${chip(labelFilter === l.id)} shrink-0`}>
-              {l.depth ? "› " : ""}{l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
+            <button key={l.id} onClick={() => changeFilter(labelFilter === l.id ? null : l.id)} className={`${chip(labelFilter === l.id)} shrink-0`}>
+              {l.depth ? "› " : ""}
+              {l.name} <span className="opacity-60 font-mono">{labelCounts.get(l.id)}</span>
             </button>
           ))}
       </div>
@@ -263,169 +226,281 @@ export default function PersonsSection() {
         </button>
       )}
 
-      {fetching ? (
-        <p className="text-sm text-[var(--text-muted)]">Loading…</p>
+      {error && <p className="text-sm text-red-500 mb-3">{error}</p>}
+
+      {!loaded ? (
+        <p className="text-sm text-[var(--text-muted)] py-6">Loading…</p>
       ) : filtered.length === 0 ? (
-        <p className="text-sm text-[var(--text-muted)]">{search ? "No matches." : "No persons found."}</p>
+        <p className="text-sm text-[var(--text-muted)] py-6">{q ? "No matches." : "Nobody here."}</p>
       ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr className="text-left text-xs uppercase tracking-wide text-[var(--text-muted)] border-b border-[var(--border)]">
-              <th className="pb-2 pr-4 hidden sm:table-cell">ID</th>
-              <th className="pb-2 pr-4">Name</th>
-              <th className="pb-2 pr-4">Nickname</th>
-              <th className="pb-2 pr-4">Groups</th>
-              <th className="pb-2 pr-4 hidden sm:table-cell">Image</th>
-              <th className="pb-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((person) => (
-              <tr key={person.id} className="border-b border-[var(--border)] hover:bg-[var(--surface-alt)] transition-colors cursor-pointer" onClick={() => editingId !== person.id && startEdit(person)}>
-                <td className="py-2 pr-4 text-[var(--text-muted)] font-mono text-xs hidden sm:table-cell">{person.id}</td>
-
-                {editingId === person.id ? (
-                  <>
-                    <td className="py-0 pr-2">
-                      <input
-                        autoFocus
-                        className={inlineInputClass}
-                        value={editState.name}
-                        onChange={(e) => setEditState((s) => ({ ...s, name: e.target.value }))}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveEdit(person.id);
-                          if (e.key === "Escape") setEditingId(null);
-                        }}
-                      />
-                    </td>
-                    <td className="py-0 pr-2">
-                      <input
-                        className={inlineInputClass}
-                        placeholder="Nickname"
-                        value={editState.nickname}
-                        onChange={(e) => setEditState((s) => ({ ...s, nickname: e.target.value }))}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveEdit(person.id);
-                          if (e.key === "Escape") setEditingId(null);
-                        }}
-                      />
-                    </td>
-                    <td className="py-0 pr-2" />
-                    <td className="py-0 pr-2 hidden sm:table-cell">
-                      <input
-                        className={inlineInputClass}
-                        placeholder="https://…"
-                        value={editState.imageUrl}
-                        onChange={(e) => setEditState((s) => ({ ...s, imageUrl: e.target.value }))}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveEdit(person.id);
-                          if (e.key === "Escape") setEditingId(null);
-                        }}
-                      />
-                    </td>
-                  </>
-                ) : (
-                  <>
-                    <td className="py-2 pr-4">{person.name}</td>
-                    <td className="py-2 pr-4 text-[var(--text-muted)]">{person.nickname ?? "—"}</td>
-                    <td className="py-2 pr-4" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        onClick={() => setLabelPerson(person)}
-                        className="text-left text-xs hover:underline"
-                        title={person.interactions ? `${person.interactions} interactions` : undefined}
-                      >
-                        {person.labels.length ? (
-                          <span className="text-[var(--text)]">{person.labels.map((l) => l.name).join(" · ")}</span>
-                        ) : (
-                          <span className="text-[var(--accent)]">+ Group</span>
-                        )}
-                      </button>
-                    </td>
-                    <td className="py-2 pr-4 hidden sm:table-cell">
-                      {person.imageUrl ? (
-                        <img src={person.imageUrl} alt={person.name} className="w-7 h-7 rounded-full object-cover" />
-                      ) : (
-                        <span className="text-[var(--text-muted)]">—</span>
-                      )}
-                    </td>
-                  </>
-                )}
-
-                <td className="py-2" onClick={(e) => e.stopPropagation()}>
-                  <div className="flex flex-col gap-1 items-start">
-                    {editingId === person.id ? (
-                      <div className="flex gap-1">
-                        <button onClick={() => saveEdit(person.id)} disabled={editLoading} className="text-xs text-[var(--accent)] hover:underline">Save</button>
-                        <button onClick={() => setEditingId(null)} className="text-xs text-[var(--text-muted)] hover:underline">Cancel</button>
-                      </div>
-                    ) : (
-                      <div className="flex gap-2">
-                        <button onClick={() => handleDelete(person.id, person.name)} className="text-xs text-[var(--warm)] hover:underline">Delete</button>
-                      </div>
-                    )}
-                    {deleteError?.id === person.id && (
-                      <span className="text-xs text-red-600">{deleteError.message}</span>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+          <div className="flex items-center gap-3 px-3 sm:px-4 h-10 border-b border-[var(--border)] bg-[var(--surface-alt)]/60">
+            <input
+              type="checkbox"
+              aria-label="Select all shown"
+              checked={allVisibleSelected}
+              onChange={() =>
+                setSelected((s) => {
+                  const n = new Set(s);
+                  for (const p of filtered) {
+                    if (allVisibleSelected) n.delete(p.id);
+                    else n.add(p.id);
+                  }
+                  return n;
+                })
+              }
+              className="w-4 h-4 accent-[var(--accent)] shrink-0"
+            />
+            <span className={labelClass}>
+              {filtered.length} {filtered.length === 1 ? "person" : "people"}
+            </span>
+            <span className={`${labelClass} ml-auto hidden md:block w-56`}>Groups</span>
+            <span className={`${labelClass} hidden sm:block w-24 text-right`}>Interactions</span>
+            <span className="w-4" aria-hidden />
+          </div>
+          <ul className="divide-y divide-[var(--border)]">
+            {filtered.map((p) => {
+              const isSel = selected.has(p.id);
+              const groups = p.labels.map((l) => l.name).join(" · ");
+              return (
+                <li
+                  key={p.id}
+                  className={`flex items-center gap-3 px-3 sm:px-4 min-h-14 transition-colors duration-200 ${
+                    isSel ? "bg-[var(--accent)]/[0.06]" : "hover:bg-[var(--surface-alt)]/60"
+                  }`}
+                >
+                  <label className="flex items-center self-stretch cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${p.name}`}
+                      checked={isSel}
+                      onChange={() => toggleSelect(p.id)}
+                      className="w-4 h-4 accent-[var(--accent)]"
+                    />
+                  </label>
+                  <button type="button" onClick={() => setOpenId(p.id)} className="flex flex-1 min-w-0 items-center gap-3 py-2.5 text-left">
+                    <Avatar name={p.nickname || p.name} imageUrl={p.imageUrl} size={32} />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-medium text-[var(--text)] truncate">
+                        {p.name}
+                        {p.nickname && p.nickname !== p.name && <span className="font-normal text-[var(--text-muted)]"> · {p.nickname}</span>}
+                      </span>
+                      {/* Groups sit under the name on small screens, in their own column on wide ones. */}
+                      <span className="block md:hidden text-xs truncate">
+                        {groups ? (
+                          <span className="text-[var(--text-muted)]">{groups}</span>
+                        ) : p.interactions > 0 ? (
+                          <span className="text-[var(--warm)]">No group</span>
+                        ) : null}
+                      </span>
+                    </span>
+                    <span className="hidden md:block w-56 text-xs truncate">
+                      {groups ? <span className="text-[var(--text)]">{groups}</span> : <span className="text-[var(--text-muted)]">—</span>}
+                    </span>
+                    <span className="hidden sm:block w-24 text-right">
+                      <span className="block font-mono text-xs text-[var(--text)]">{p.interactions || "—"}</span>
+                      {p.lastInteraction && <span className="block text-[10px] text-[var(--text-muted)]">{formatDay(p.lastInteraction)}</span>}
+                    </span>
+                    <span className="w-4 text-[var(--text-muted)]" aria-hidden>
+                      ›
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
 
-      {labelPerson && <PersonLabelSheet person={labelPerson} onClose={() => setLabelPerson(null)} onChanged={afterLabels} />}
-      {showManage && <ManageLabelsSheet onClose={() => setShowManage(false)} onChanged={afterLabels} />}
+      {selected.size > 0 && (
+        <>
+          <div className="h-20" aria-hidden />
+          <div className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none">
+            <div className="pointer-events-auto mx-auto max-w-lg flex items-center gap-2 rounded-[20px] border border-[var(--border)] bg-[var(--surface)] shadow-lg px-4 py-2.5">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-[var(--text)]">{selected.size} selected</p>
+                {flash && <p className="text-[11px] text-[var(--success)] truncate">✓ {flash}</p>}
+              </div>
+              <button
+                onClick={() => {
+                  setSelected(new Set());
+                  setFlash("");
+                }}
+                className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] min-h-9 px-2"
+              >
+                Clear
+              </button>
+              <button onClick={() => setShowBulk(true)} className={primaryBtn}>
+                Group…
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {open && (
+        <PersonSheet
+          key={open.id}
+          person={open}
+          onClose={() => setOpenId(null)}
+          onSave={(d) => saveDetails(open.id, d)}
+          onDelete={() => deletePerson(open)}
+          onSpans={(spans) => applySpans(open.id, spans)}
+        />
+      )}
+      {adding && (
+        <AddPersonSheet
+          onClose={() => setAdding(false)}
+          onAdded={(p) => {
+            setPersons((prev) =>
+              [...prev, { ...p, labels: [], interactions: 0, lastInteraction: null, recent: 0 }].sort((a, b) => a.name.localeCompare(b.name)),
+            );
+            setAdding(false);
+            setOpenId(p.id); // straight into groups
+          }}
+        />
+      )}
+      {showBulk && (
+        <BulkGroupSheet
+          count={selected.size}
+          groups={labels}
+          heldByAny={heldBySelected}
+          onApply={applyBulk}
+          onGroupCreated={reloadLabels}
+          onClose={() => setShowBulk(false)}
+        />
+      )}
+      {showManage && <ManageLabelsSheet onClose={() => setShowManage(false)} onChanged={afterManage} />}
       {showQueue && (
         <LabelQueueSheet
           onClose={() => {
             setShowQueue(false);
-            afterLabels();
+            afterManage();
           }}
         />
       )}
-
-      {showAddModal && (
-        <Modal title="Add Person" onClose={() => setShowAddModal(false)}>
-          {addError && <p className="text-sm text-red-600 mb-3">{addError}</p>}
-          <div className="flex flex-col gap-4">
-            <Field label="Name *">
-              <input
-                autoFocus
-                className={inputClass}
-                placeholder="Full name"
-                value={addName}
-                onChange={(e) => setAddName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-              />
-            </Field>
-            <Field label="Nickname">
-              <input
-                className={inputClass}
-                placeholder="e.g. Nige"
-                value={addNickname}
-                onChange={(e) => setAddNickname(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-              />
-            </Field>
-            <Field label="Image URL">
-              <input
-                className={inputClass}
-                placeholder="https://…"
-                value={addImageUrl}
-                onChange={(e) => setAddImageUrl(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-              />
-            </Field>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setShowAddModal(false)} className={cancelClass}>Cancel</button>
-              <button onClick={handleAdd} disabled={addLoading} className={submitClass}>
-                {addLoading ? "Adding…" : "Add Person"}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
+  );
+}
+
+/** One sheet per person: details (saved explicitly), groups (saved on tap), delete. */
+function PersonSheet({
+  person,
+  onClose,
+  onSave,
+  onDelete,
+  onSpans,
+}: {
+  person: PersonWithMeta;
+  onClose: () => void;
+  onSave: (d: Draft) => Promise<boolean>;
+  onDelete: () => void;
+  onSpans: (spans: PersonLabelSpan[]) => void;
+}) {
+  const [draft, setDraft] = useState<Draft>(draftOf(person));
+  const [saved, setSaved] = useState<Draft>(draftOf(person));
+  const [saving, setSaving] = useState(false);
+  const dirty = draft.name !== saved.name || draft.nickname !== saved.nickname || draft.imageUrl !== saved.imageUrl;
+
+  async function save() {
+    if (!dirty || !draft.name.trim()) return;
+    setSaving(true);
+    const ok = await onSave(draft);
+    setSaving(false);
+    if (ok) setSaved(draft);
+  }
+
+  const details = (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <Avatar name={draft.nickname || draft.name || "?"} imageUrl={draft.imageUrl || null} size={48} />
+        <p className="min-w-0 text-xs text-[var(--text-muted)]">
+          {person.interactions > 0 && person.lastInteraction ? (
+            <>
+              <span className="font-mono text-[var(--text)]">{person.interactions}</span> interactions · last{" "}
+              {formatDay(person.lastInteraction, true)}
+            </>
+          ) : (
+            "No interactions yet"
+          )}
+        </p>
+      </div>
+      <DetailsFields draft={draft} onChange={setDraft} onSubmit={save} />
+      {/* Fixed-height slot so nothing below moves when the Save button appears. */}
+      <div className="flex items-center gap-2 h-10">
+        {dirty ? (
+          <>
+            <button type="button" onClick={save} disabled={saving || !draft.name.trim()} className={primaryBtn}>
+              {saving && <Spinner light />}
+              Save details
+            </button>
+            <button type="button" onClick={() => setDraft(saved)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] px-2 min-h-9">
+              Discard
+            </button>
+          </>
+        ) : (
+          <span className="text-xs text-[var(--text-muted)]">Details up to date</span>
+        )}
+      </div>
+    </section>
+  );
+
+  const footer = (
+    <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between gap-2">
+      <span className="font-mono text-[11px] text-[var(--text-muted)]">#{person.id}</span>
+      <button type="button" onClick={onDelete} className="text-xs text-[var(--warm)] hover:underline min-h-9">
+        Delete person
+      </button>
+    </div>
+  );
+
+  return (
+    <PersonLabelSheet
+      title="Person"
+      person={person}
+      details={details}
+      footer={footer}
+      onChanged={onSpans}
+      onClose={() => {
+        if (dirty && !confirm("Discard unsaved changes to name, nickname or photo?")) return;
+        onClose();
+      }}
+    />
+  );
+}
+
+function AddPersonSheet({ onClose, onAdded }: { onClose: () => void; onAdded: (p: Person) => void }) {
+  const [draft, setDraft] = useState<Draft>({ name: "", nickname: "", imageUrl: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function add() {
+    if (!draft.name.trim()) return setError("Name is required.");
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/persons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: draft.name.trim(), nickname: draft.nickname.trim(), imageUrl: draft.imageUrl.trim() }),
+      });
+      if (!res.ok) return setError((await res.json().catch(() => ({}))).error ?? "Couldn’t add.");
+      onAdded(await res.json());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet title="New person" onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <DetailsFields draft={draft} onChange={setDraft} onSubmit={add} />
+        {error && <p className="text-sm text-red-500">{error}</p>}
+        <button type="button" onClick={add} disabled={busy || !draft.name.trim()} className={primaryBtn}>
+          {busy && <Spinner light />}
+          Add and choose groups
+        </button>
+      </div>
+    </Sheet>
   );
 }

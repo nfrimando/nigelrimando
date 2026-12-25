@@ -114,7 +114,9 @@ export function GroupPicker({
   onPick,
   onCreated,
   disabled,
+  allowCreate = true,
 }: {
+  allowCreate?: boolean;
   groups: LabelWithUsage[];
   selected?: number[];
   hidden?: Set<number>;
@@ -152,7 +154,7 @@ export function GroupPicker({
           </div>
         );
       })}
-      {creating ? (
+      {!allowCreate ? null : creating ? (
         <NewGroupForm
           groups={active}
           onCancel={() => setCreating(false)}
@@ -250,10 +252,20 @@ export function PersonLabelSheet({
   person,
   onClose,
   onChanged,
+  title = "Groups",
+  details,
+  footer,
 }: {
   person: { id: number; name: string; nickname: string | null; imageUrl: string | null };
   onClose: () => void;
-  onChanged?: () => void;
+  /** Sheet title; the Persons tab uses "Person". */
+  title?: string;
+  /** Replaces the avatar + name header (e.g. an edit-details form). */
+  details?: React.ReactNode;
+  /** Rendered at the bottom (e.g. delete). */
+  footer?: React.ReactNode;
+  /** Called with the person's spans after every change (optimistically, then confirmed). */
+  onChanged?: (spans: PersonLabelSpan[]) => void;
 }) {
   const { labels, reload: reloadLabels } = useLabels();
   const [spans, setSpans] = useState<PersonLabelSpan[] | null>(null);
@@ -278,43 +290,84 @@ export function PersonLabelSheet({
   const past = (spans ?? []).filter((s) => !spanCovers(s, today));
   const held = new Set(current.map((s) => s.labelId));
 
-  async function run(url: string, method: string, body?: unknown) {
-    setBusy(true);
+  /** Show `next` right away, save in the background, roll back if the server refuses. */
+  async function optimistic(next: PersonLabelSpan[], url: string, method: string, body?: unknown) {
+    const prev = spans ?? [];
+    setSpans(next);
+    onChanged?.(next);
     setError("");
+    setBusy(true);
     try {
       const r = await send(url, method, body);
-      if (!r.ok) return setError(r.error), false;
-      await load();
-      onChanged?.();
+      if (!r.ok) {
+        setSpans(prev);
+        onChanged?.(prev);
+        setError(r.error);
+        return false;
+      }
+      // POST returns the person's real spans (with ids); swap the temp rows for them.
+      if (Array.isArray(r.data)) {
+        setSpans(r.data as PersonLabelSpan[]);
+        onChanged?.(r.data as PersonLabelSpan[]);
+      }
       return true;
     } finally {
       setBusy(false);
     }
   }
 
-  const add = (labelId: number) =>
-    run(`/api/admin/persons/${person.id}/labels`, "POST", { labelId, since: dated ? sinceDate : null });
-
-  async function leave() {
-    if (menu && (await run(`/api/admin/person-labels/${menu.id}`, "PATCH", { until: menu.date }))) setMenu(null);
+  function add(labelId: number, groups = labels) {
+    const g = groups.find((x) => x.id === labelId);
+    const temp: PersonLabelSpan = {
+      id: -Date.now(),
+      labelId,
+      name: groupPath(groups, labelId),
+      category: g?.category ?? "other",
+      since: dated ? sinceDate : null,
+      until: null,
+    };
+    return optimistic([...(spans ?? []), temp], `/api/admin/persons/${person.id}/labels`, "POST", {
+      labelId,
+      since: dated ? sinceDate : null,
+    });
   }
 
-  async function remove(id: number) {
+  function leave() {
+    if (!menu || menu.id < 0) return;
+    const { id, date } = menu;
+    setMenu(null);
+    optimistic(
+      (spans ?? []).map((s) => (s.id === id ? { ...s, until: date } : s)),
+      `/api/admin/person-labels/${id}`,
+      "PATCH",
+      { until: date },
+    );
+  }
+
+  function remove(id: number) {
+    if (id < 0) return; // still saving
     if (!confirm("Remove this group from them entirely? Use this only if it was a mistake.")) return;
-    if (await run(`/api/admin/person-labels/${id}`, "DELETE")) setMenu(null);
+    setMenu(null);
+    optimistic(
+      (spans ?? []).filter((s) => s.id !== id),
+      `/api/admin/person-labels/${id}`,
+      "DELETE",
+    );
   }
 
   return (
-    <Sheet title="Groups" onClose={onClose}>
+    <Sheet title={title} onClose={onClose}>
       <div className="flex flex-col gap-5">
-        <div className="flex items-center gap-3">
-          <Avatar name={shortName(person)} imageUrl={person.imageUrl} size={40} />
-          <div className="min-w-0">
-            <p className="font-medium text-[var(--text)] truncate">{shortName(person)}</p>
-            {person.nickname && <p className="text-xs text-[var(--text-muted)] truncate">{person.name}</p>}
+        {details ?? (
+          <div className="flex items-center gap-3">
+            <Avatar name={shortName(person)} imageUrl={person.imageUrl} size={40} />
+            <div className="min-w-0">
+              <p className="font-medium text-[var(--text)] truncate">{shortName(person)}</p>
+              {person.nickname && <p className="text-xs text-[var(--text-muted)] truncate">{person.name}</p>}
+            </div>
+            {busy && <Spinner />}
           </div>
-          {busy && <Spinner />}
-        </div>
+        )}
 
         <section className="flex flex-col gap-2">
           <span className={labelClass}>Known from</span>
@@ -388,8 +441,8 @@ export function PersonLabelSheet({
             disabled={busy}
             onPick={add}
             onCreated={async (g) => {
-              await reloadLabels();
-              await add(g.id);
+              add(g.id, [...labels, g]);
+              reloadLabels();
             }}
           />
           <button type="button" onClick={() => setManaging(true)} className="self-start text-xs text-[var(--text-muted)] hover:text-[var(--text)] hover:underline">
@@ -414,14 +467,19 @@ export function PersonLabelSheet({
         )}
 
         {error && <p className="text-sm text-red-500">{error}</p>}
+        {footer}
       </div>
       {managing && (
         <ManageLabelsSheet
           onClose={() => setManaging(false)}
-          onChanged={() => {
+          onChanged={async () => {
             reloadLabels();
-            load();
-            onChanged?.();
+            const res = await fetch(`/api/admin/persons/${person.id}/labels`);
+            if (res.ok) {
+              const next: PersonLabelSpan[] = await res.json();
+              setSpans(next);
+              onChanged?.(next);
+            }
           }}
         />
       )}
@@ -436,7 +494,7 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
   const [queue, setQueue] = useState<LabelQueue | null>(null);
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<number[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(0); // saves in flight
   const [done, setDone] = useState(0);
   const [error, setError] = useState("");
 
@@ -457,22 +515,22 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
 
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
-  async function saveNext() {
+  // Optimistic: move to the next person immediately and save in the background.
+  function saveNext() {
     if (!person) return;
-    if (picked.length === 0) return setIndex((i) => i + 1);
-    setSaving(true);
+    const ids = picked;
+    setIndex((i) => i + 1);
+    if (ids.length === 0) return;
+    setSaving((n) => n + 1);
     setError("");
-    try {
-      for (const labelId of picked) {
-        const r = await send(`/api/admin/persons/${person.id}/labels`, "POST", { labelId, since: null });
-        if (!r.ok && !/already/i.test(r.error)) return setError(r.error);
-      }
-      setDone((d) => d + 1);
-      setIndex((i) => i + 1);
-      onChanged?.();
-    } finally {
-      setSaving(false);
-    }
+    Promise.all(ids.map((labelId) => send(`/api/admin/persons/${person.id}/labels`, "POST", { labelId, since: null })))
+      .then((results) => {
+        const failed = results.find((r) => !r.ok && !/already/i.test(r.error));
+        if (failed && !failed.ok) setError(`${shortName(person)} wasn’t saved: ${failed.error}`);
+        else setDone((d) => d + 1);
+        onChanged?.();
+      })
+      .finally(() => setSaving((n) => n - 1));
   }
 
   const remaining = queue ? queue.people.length - index : 0;
@@ -492,6 +550,7 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
         <div className="flex flex-col gap-5">
           <p className="text-xs text-[var(--text-muted)]">
             {remaining} left · most-seen first · where do you know them from? (pick any; applies since always)
+            {saving > 0 && <span className="ml-1 inline-flex align-middle"><Spinner /></span>}
           </p>
           <div className="flex items-center gap-3">
             <Avatar name={shortName(person)} imageUrl={person.imageUrl} size={48} />
@@ -515,11 +574,10 @@ export function LabelQueueSheet({ onClose, onChanged }: { onClose: () => void; o
           />
           {error && <p className="text-sm text-red-500">{error}</p>}
           <div className="grid grid-cols-[1fr_auto] gap-2">
-            <button onClick={saveNext} disabled={saving || picked.length === 0} className={primaryBtn}>
-              {saving && <Spinner light />}
+            <button onClick={saveNext} disabled={picked.length === 0} className={primaryBtn}>
               Save & next
             </button>
-            <button onClick={() => setIndex((i) => i + 1)} disabled={saving} className={secondaryBtn}>
+            <button onClick={() => setIndex((i) => i + 1)} className={secondaryBtn}>
               Skip
             </button>
           </div>
@@ -730,5 +788,72 @@ function EditGroupRow({
         </span>
       </div>
     </div>
+  );
+}
+
+// ── Bulk: put many selected people in one group ─────────────────────────────
+
+export function BulkGroupSheet({
+  count,
+  groups,
+  heldByAny,
+  onApply,
+  onGroupCreated,
+  onClose,
+}: {
+  count: number;
+  groups: LabelWithUsage[];
+  /** Groups at least one selected person is in (the only ones "Remove" can act on). */
+  heldByAny: Set<number>;
+  onApply: (labelId: number, action: "add" | "remove", groups: LabelWithUsage[]) => void;
+  onGroupCreated: () => void;
+  onClose: () => void;
+}) {
+  const [action, setAction] = useState<"add" | "remove">("add");
+  const notHeld = new Set(groups.filter((g) => !heldByAny.has(g.id)).map((g) => g.id));
+
+  return (
+    <Sheet title={`${count} ${count === 1 ? "person" : "people"} selected`} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-1 rounded-[14px] bg-[var(--surface-alt)] p-1">
+          {(["add", "remove"] as const).map((a) => (
+            <button
+              key={a}
+              type="button"
+              onClick={() => setAction(a)}
+              className={`min-h-9 rounded-[10px] text-xs font-medium transition-colors duration-200 ${
+                action === a ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--text-muted)]"
+              }`}
+            >
+              {a === "add" ? "Add to group" : "Remove from group"}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-[var(--text-muted)]">
+          {action === "add"
+            ? "Tap a group: everyone selected joins it (since always). People already in it are skipped."
+            : "Tap a group to take everyone selected out of it (deletes it as a mistake; use a person’s sheet for “Left on…”)."}
+        </p>
+        {action === "remove" && heldByAny.size === 0 ? (
+          <p className="text-sm text-[var(--text-muted)]">Nobody selected is in a group yet.</p>
+        ) : (
+          <GroupPicker
+            groups={groups}
+            hidden={action === "remove" ? notHeld : undefined}
+            allowCreate={action === "add"}
+            onPick={(id) => {
+              if (action === "remove" && !confirm(`Remove ${count} ${count === 1 ? "person" : "people"} from "${groupPath(groups, id)}"?`)) return;
+              onApply(id, action, groups);
+              onClose();
+            }}
+            onCreated={(g) => {
+              onApply(g.id, "add", [...groups, g]);
+              onGroupCreated();
+              onClose();
+            }}
+          />
+        )}
+      </div>
+    </Sheet>
   );
 }
