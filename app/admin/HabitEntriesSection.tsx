@@ -25,7 +25,7 @@ import {
   useFeedback,
 } from "./ui";
 
-const PAGE_SIZE = 100; // the API caps at 100
+const PAGE_DAYS = 30; // whole days per page (per=day), so a day is never split
 export type EntryRow = HabitEntry & { habitLabel: string; habitKey: string };
 
 export async function fetchHabitList(): Promise<Habit[]> {
@@ -342,6 +342,7 @@ export default function HabitEntriesSection() {
   const { toast } = useFeedback();
   const [data, setData] = useState<EntryRow[]>([]);
   const [total, setTotal] = useState(0);
+  const [totalDays, setTotalDays] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loaded, setLoaded] = useState(false);
@@ -354,13 +355,14 @@ export default function HabitEntriesSection() {
   const fetchPage = useCallback(async (p: number, query: string) => {
     setFetching(true);
     try {
-      const params = new URLSearchParams({ page: String(p), limit: String(PAGE_SIZE) });
+      const params = new URLSearchParams({ page: String(p), limit: String(PAGE_DAYS), per: "day" });
       if (query) params.set("q", query);
       const res = await fetch(`/api/admin/habit-entries?${params}`);
       if (res.ok) {
         const json = await res.json();
         setData((prev) => (p === 1 ? json.data ?? [] : [...prev, ...(json.data ?? [])]));
         setTotal(json.total ?? 0);
+        setTotalDays(json.days ?? 0);
         setPage(json.page ?? p);
         setTotalPages(json.totalPages || 1);
       }
@@ -392,7 +394,7 @@ export default function HabitEntriesSection() {
     <div className="flex flex-col gap-3">
       <PageHeader
         title="Habits log"
-        subtitle={loaded ? `${byDate.length} days · ${total.toLocaleString()} entries` : undefined}
+        subtitle={loaded ? `${totalDays.toLocaleString()} days · ${total.toLocaleString()} entries` : undefined}
         busy={fetching && loaded}
         actions={
           <button onClick={() => setDayOpen(today)} disabled={!active.length} className={`${primaryBtn} hidden md:inline-flex`}>

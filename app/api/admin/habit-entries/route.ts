@@ -5,7 +5,7 @@ import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { habitTextValue } from "@/lib/habit-input";
 import { habitEntries, habits } from "@/lib/schema";
-import { desc, eq, getTableColumns, like, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, like, or, sql } from "drizzle-orm";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -32,17 +32,44 @@ export async function GET(req: NextRequest) {
       )
     : undefined;
 
+  const columns = { ...getTableColumns(habitEntries), habitLabel: habits.label, habitKey: habits.key };
+
+  // per=day: page over whole days (limit = days), so a day is never split across pages.
+  if (searchParams.get("per") === "day") {
+    const dayRows = await db
+      .selectDistinct({ date: habitEntries.date })
+      .from(habitEntries)
+      .innerJoin(habits, eq(habitEntries.habitId, habits.id))
+      .where(condition)
+      .orderBy(desc(habitEntries.date))
+      .limit(limit)
+      .offset(offset);
+    const dates = dayRows.map((r) => r.date);
+    const [[counts], data] = await Promise.all([
+      db
+        .select({ days: sql<number>`COUNT(DISTINCT ${habitEntries.date})`, entries: sql<number>`COUNT(*)` })
+        .from(habitEntries)
+        .innerJoin(habits, eq(habitEntries.habitId, habits.id))
+        .where(condition),
+      dates.length
+        ? db
+            .select(columns)
+            .from(habitEntries)
+            .innerJoin(habits, eq(habitEntries.habitId, habits.id))
+            .where(and(inArray(habitEntries.date, dates), condition))
+            .orderBy(desc(habitEntries.date), asc(habitEntries.id))
+        : Promise.resolve([]),
+    ]);
+    const days = counts?.days ?? 0;
+    return NextResponse.json({ data, total: counts?.entries ?? 0, days, page, totalPages: Math.ceil(days / limit) });
+  }
+
   const rows = await db
-    .select({
-      ...getTableColumns(habitEntries),
-      habitLabel: habits.label,
-      habitKey: habits.key,
-      total: sql<number>`COUNT(*) OVER()`,
-    })
+    .select({ ...columns, total: sql<number>`COUNT(*) OVER()` })
     .from(habitEntries)
     .innerJoin(habits, eq(habitEntries.habitId, habits.id))
     .where(condition)
-    .orderBy(desc(habitEntries.date), desc(habitEntries.createdAt))
+    .orderBy(desc(habitEntries.date), desc(habitEntries.createdAt), desc(habitEntries.id))
     .limit(limit)
     .offset(offset);
 
