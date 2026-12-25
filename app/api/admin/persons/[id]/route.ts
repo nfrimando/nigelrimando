@@ -52,7 +52,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   ]);
   if (used.n > 0 || labelled.n > 0) {
     return NextResponse.json(
-      { error: `Cannot delete — this person has ${used.n} interaction(s) and ${labelled.n} label(s).` },
+      { error: `${used.n} interaction(s) and ${labelled.n} group span(s) point to this person. If it’s a duplicate, use “Merge into…” instead.` },
       { status: 409 },
     );
   }
@@ -62,7 +62,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json(
-      { error: "Cannot delete — this person is referenced in padel sets." },
+      { error: "Padel sets or trips point to this person. If it’s a duplicate, use “Merge into…” instead." },
       { status: 409 }
     );
   }

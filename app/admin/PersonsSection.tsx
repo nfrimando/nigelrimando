@@ -131,17 +131,38 @@ export default function PersonsSection() {
     return true;
   }
 
-  async function deletePerson(p: PersonWithMeta) {
-    if (!confirm(`Delete ${p.name}?`)) return;
-    const res = await fetch(`/api/admin/persons/${p.id}`, { method: "DELETE" });
-    if (!res.ok) return showError((await res.json().catch(() => ({}))).error ?? "Couldn’t delete.");
-    setOpenId(null);
-    setPersons((prev) => prev.filter((x) => x.id !== p.id));
+  function dropLocal(id: number) {
+    setPersons((prev) => prev.filter((x) => x.id !== id));
     setSelected((s) => {
       const n = new Set(s);
-      n.delete(p.id);
+      n.delete(id);
       return n;
     });
+  }
+
+  /** Returns an error message for the sheet to show, or null when deleted. */
+  async function deletePerson(p: PersonWithMeta): Promise<string | null> {
+    if (!confirm(`Delete ${p.name}?`)) return null;
+    const res = await fetch(`/api/admin/persons/${p.id}`, { method: "DELETE" });
+    if (!res.ok) return (await res.json().catch(() => ({}))).error ?? "Couldn’t delete.";
+    setOpenId(null);
+    dropLocal(p.id);
+    return null;
+  }
+
+  /** Move everything from a duplicate onto `into`, delete the duplicate, then show `into`. */
+  async function mergePerson(from: PersonWithMeta, into: PersonWithMeta): Promise<string | null> {
+    const res = await fetch(`/api/admin/persons/${from.id}/merge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intoId: into.id }),
+    });
+    if (!res.ok) return (await res.json().catch(() => ({}))).error ?? "Couldn’t merge.";
+    dropLocal(from.id);
+    setOpenId(into.id);
+    fetchPersons(); // counts and groups of `into` changed; refetch in place
+    reloadLabels();
+    return null;
   }
 
   function toggleSelect(id: number) {
@@ -344,7 +365,9 @@ export default function PersonsSection() {
           person={open}
           onClose={() => setOpenId(null)}
           onSave={(d) => saveDetails(open.id, d)}
+          people={persons}
           onDelete={() => deletePerson(open)}
+          onMerge={(into) => mergePerson(open, into)}
           onSpans={(spans) => applySpans(open.id, spans)}
         />
       )}
@@ -386,17 +409,25 @@ export default function PersonsSection() {
 /** One sheet per person: details (saved explicitly), groups (saved on tap), delete. */
 function PersonSheet({
   person,
+  people,
   onClose,
   onSave,
   onDelete,
+  onMerge,
   onSpans,
 }: {
   person: PersonWithMeta;
+  people: PersonWithMeta[];
   onClose: () => void;
   onSave: (d: Draft) => Promise<boolean>;
-  onDelete: () => void;
+  onDelete: () => Promise<string | null>;
+  onMerge: (into: PersonWithMeta) => Promise<string | null>;
   onSpans: (spans: PersonLabelSpan[]) => void;
 }) {
+  const [footerError, setFooterError] = useState("");
+  const [merging, setMerging] = useState(false);
+  const [mergeQuery, setMergeQuery] = useState("");
+  const [mergeBusy, setMergeBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>(draftOf(person));
   const [saved, setSaved] = useState<Draft>(draftOf(person));
   const [saving, setSaving] = useState(false);
@@ -408,6 +439,7 @@ function PersonSheet({
     const ok = await onSave(draft);
     setSaving(false);
     if (ok) setSaved(draft);
+    else setFooterError("Couldn’t save the details. Check the name and try again.");
   }
 
   const details = (
@@ -445,12 +477,98 @@ function PersonSheet({
     </section>
   );
 
+  // Likely duplicates first: same first word of the name, then everyone matching the search.
+  const first = person.name.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  const mq = mergeQuery.trim().toLowerCase();
+  const candidates = people
+    .filter((p) => p.id !== person.id)
+    .filter((p) =>
+      mq ? p.name.toLowerCase().includes(mq) || (p.nickname ?? "").toLowerCase().includes(mq) : p.name.toLowerCase().startsWith(first),
+    )
+    .sort((a, b) => b.interactions - a.interactions)
+    .slice(0, 8);
+
+  async function merge(into: PersonWithMeta) {
+    const what = [
+      person.interactions ? `${person.interactions} interaction${person.interactions === 1 ? "" : "s"}` : "",
+      person.labels.length ? "groups" : "",
+      "padel sets and trips",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (!confirm(`Merge “${person.name}” (#${person.id}) into “${into.name}” (#${into.id})?\n\nIts ${what} move to ${into.name}, then #${person.id} is deleted. This can’t be undone.`))
+      return;
+    setMergeBusy(true);
+    setFooterError("");
+    const err = await onMerge(into);
+    setMergeBusy(false);
+    if (err) setFooterError(err);
+  }
+
   const footer = (
-    <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between gap-2">
-      <span className="font-mono text-[11px] text-[var(--text-muted)]">#{person.id}</span>
-      <button type="button" onClick={onDelete} className="text-xs text-[var(--warm)] hover:underline min-h-9">
-        Delete person
-      </button>
+    <div className="pt-4 border-t border-[var(--border)] flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <span className="font-mono text-[11px] text-[var(--text-muted)] mr-auto">#{person.id}</span>
+        <button
+          type="button"
+          onClick={() => {
+            setMerging((m) => !m);
+            setFooterError("");
+          }}
+          className="text-xs text-[var(--text-muted)] hover:text-[var(--text)] hover:underline min-h-9"
+        >
+          {merging ? "Cancel merge" : "Duplicate? Merge into…"}
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            setFooterError("");
+            const err = await onDelete();
+            if (err) setFooterError(err);
+          }}
+          className="text-xs text-[var(--warm)] hover:underline min-h-9"
+        >
+          Delete
+        </button>
+      </div>
+      {merging && (
+        <div className="flex flex-col gap-2 rounded-[14px] bg-[var(--surface-alt)] p-3">
+          <p className="text-xs text-[var(--text-muted)]">
+            Keep the other person and fold this one into them. Interactions, groups, padel sets and trips move over; this
+            entry is deleted.
+          </p>
+          <input autoFocus value={mergeQuery} onChange={(e) => setMergeQuery(e.target.value)} placeholder="Search the person to keep…" className={inputClass} />
+          {candidates.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-1">{mq ? "No matches." : "Type a name to search."}</p>
+          ) : (
+            <ul className="flex flex-col">
+              {candidates.map((c) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    disabled={mergeBusy}
+                    onClick={() => merge(c)}
+                    className="w-full flex items-center gap-2.5 rounded-[10px] px-2 py-2 text-left hover:bg-[var(--surface)] disabled:opacity-50"
+                  >
+                    <Avatar name={c.nickname || c.name} imageUrl={c.imageUrl} size={28} />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm text-[var(--text)] truncate">
+                        {c.name}
+                        {c.nickname && c.nickname !== c.name && <span className="text-[var(--text-muted)]"> · {c.nickname}</span>}
+                      </span>
+                      <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                        #{c.id} · {c.interactions} interactions{c.labels.length ? ` · ${c.labels.map((l) => l.name).join(", ")}` : ""}
+                      </span>
+                    </span>
+                    {mergeBusy && <Spinner />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {footerError && <p className="text-sm text-red-500">{footerError}</p>}
     </div>
   );
 
