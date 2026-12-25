@@ -226,7 +226,8 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 - **Code:** `lib/padel-core.ts` holds pure types and stats, safe in client components. `lib/padel.ts` re-exports
   it and adds the DB loaders. Import values only from `padel-core` in `"use client"` files.
 - **Admin flow (mobile-first):** Admin → Padel lists days. `/admin/padel/[date]` is the "log a day" editor: day
-  defaults, match cards with a lineup court (tap a slot to replace someone across the match, ⇄ to swap sides),
+  defaults, match cards with a lineup court (tap a slot to replace someone across the match, ⇄ there swaps sides in every set; "+ Set" and an open set
+  have their own "⇄ We/They switched" for one set),
   score chips that create the set on tap (no 0–0 rows), and "+ Match" with partner-rotation shortcuts.
 - **Public page:** `/journal/padel`, filtered by URL params. Period is one of `range=3m|1y|all` (default `1y`),
   `month=YYYY-MM`, or `from`/`to` (custom; collapsed in the UI). `venue` and `person` (as partner or opponent)

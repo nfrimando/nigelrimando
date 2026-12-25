@@ -28,6 +28,8 @@ import {
 } from "@/app/admin/ui";
 
 type Slot = "partnerId" | "opponentLeft" | "opponentRight";
+/** Court sides switched relative to a set: us (me ⇄ partner) and/or them (opponents). */
+type Swaps = { swapUs: boolean; swapThem: boolean };
 type DraftLineup = { mySide: "left" | "right"; partnerId?: number; opponentLeft?: number; opponentRight?: number };
 type Draft = { type: PadelMatchType; lineup: DraftLineup };
 type SetPatch = Partial<Pick<PadelRow, "gamesWon" | "gamesLost" | "courtNumber" | "videoUrl" | "venue" | "format" | "notes">>;
@@ -100,6 +102,17 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     }));
   }
 
+  /** Switch court sides for one set only (same four people, so it stays in the match). */
+  async function swapSet(set: PadelRow, swaps: Partial<Swaps>) {
+    const local: Partial<PadelRow> = {
+      ...(swaps.swapUs ? { teammateLeft: set.teammateRight, teammateRight: set.teammateLeft } : {}),
+      ...(swaps.swapThem ? { opponentLeft: set.opponentRight, opponentRight: set.opponentLeft } : {}),
+    };
+    updateSetLocal(set.id, local);
+    const row = await call<PadelRow>(`/api/admin/padel-sets/${set.id}`, { method: "PATCH", body: JSON.stringify(swaps) });
+    updateSetLocal(set.id, row ? { ...row, type: set.type } : set);
+  }
+
   async function patchSet(set: PadelRow, patch: SetPatch) {
     updateSetLocal(set.id, patch);
     const row = await call<PadelRow>(`/api/admin/padel-sets/${set.id}`, { method: "PATCH", body: JSON.stringify(patch) });
@@ -117,8 +130,8 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
     if (await call(`/api/admin/padel-sets/${set.id}`, { method: "DELETE" })) await refresh();
   }
 
-  async function addSet(match: MatchGroup, gamesWon: number, gamesLost: number) {
-    if (await call("/api/admin/padel-sets", { method: "POST", body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost }) })) {
+  async function addSet(match: MatchGroup, gamesWon: number, gamesLost: number, swaps: Swaps) {
+    if (await call("/api/admin/padel-sets", { method: "POST", body: JSON.stringify({ matchId: match.id, gamesWon, gamesLost, ...swaps }) })) {
       await refresh();
     }
   }
@@ -290,8 +303,9 @@ export default function PadelDayEditor({ initial }: { initial: PadelDayDetail })
             onSwapOpponents={() => patchMatch(m.id, { swapOpponents: true })}
             onPickSlot={(from, title) => setPicker({ kind: "match", matchId: m.id, from, title })}
             onDelete={() => deleteMatch(m.id)}
-            onAddSet={(w, l) => addSet(m, w, l)}
+            onAddSet={(w, l, swaps) => addSet(m, w, l, swaps)}
             onPatchSet={patchSet}
+            onSwapSet={swapSet}
             onDeleteSet={(s) => deleteSet(s, m.sets.length === 1)}
           />
         ))}
@@ -383,6 +397,7 @@ function MatchCard({
   onDelete,
   onAddSet,
   onPatchSet,
+  onSwapSet,
   onDeleteSet,
 }: {
   match: MatchGroup;
@@ -394,11 +409,13 @@ function MatchCard({
   onSwapOpponents: () => void;
   onPickSlot: (from: number, title: string) => void;
   onDelete: () => void;
-  onAddSet: (w: number, l: number) => void;
+  onAddSet: (w: number, l: number, swaps: Swaps) => void;
   onPatchSet: (s: PadelRow, patch: SetPatch) => void;
+  onSwapSet: (s: PadelRow, swaps: Partial<Swaps>) => void;
   onDeleteSet: (s: PadelRow) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [swaps, setSwaps] = useState<Swaps>({ swapUs: false, swapThem: false });
   const [openSet, setOpenSet] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
   const lineup = lastOf(match);
@@ -472,6 +489,7 @@ function MatchCard({
           <button
             onClick={() => {
               setOpenSet(null);
+              setSwaps({ swapUs: false, swapThem: false });
               setAdding(true);
             }}
             className="h-9 px-3 rounded-[10px] border border-dashed border-[var(--border)] text-xs text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
@@ -482,11 +500,17 @@ function MatchCard({
       </div>
 
       {adding && (
-        <div className="mt-2">
+        <div className="mt-2 flex flex-col gap-2">
+          <SidesRow
+            lineup={applySwaps(lineup, swaps)}
+            nameOf={nameOf}
+            us={{ on: swaps.swapUs, label: "We switched", onClick: () => setSwaps((x) => ({ ...x, swapUs: !x.swapUs })) }}
+            them={{ on: swaps.swapThem, label: "They switched", onClick: () => setSwaps((x) => ({ ...x, swapThem: !x.swapThem })) }}
+          />
           <ScorePicker
             onPick={(w, l) => {
               setAdding(false);
-              onAddSet(w, l);
+              onAddSet(w, l, swaps);
             }}
             onCancel={() => setAdding(false)}
           />
@@ -498,6 +522,8 @@ function MatchCard({
           key={selected.id}
           set={selected}
           formats={formats}
+          nameOf={nameOf}
+          onSwap={(sw) => onSwapSet(selected, sw)}
           onPatch={(p) => onPatchSet(selected, p)}
           onDelete={() => {
             setOpenSet(null);
@@ -555,13 +581,13 @@ function CourtLineup({
         <span className={rowLabel}>vs</span>
         <Pill side="left" slot={draft ? "opponentLeft" : undefined} label={nameOf(lineup.opponentLeft)} onClick={() => onSlot("opponentLeft", lineup.opponentLeft, "Opponent, left")} />
         <Pill side="right" slot={draft ? "opponentRight" : undefined} label={nameOf(lineup.opponentRight)} onClick={() => onSlot("opponentRight", lineup.opponentRight, "Opponent, right")} />
-        <SwapButton onClick={onSwapOpponents} label="Swap opponents' sides" />
+        <SwapButton onClick={onSwapOpponents} label={draft ? "Swap opponents' sides" : "Swap opponents' sides in every set"} />
       </div>
       <div className="flex items-center gap-1">
         <span className={rowLabel}>w/</span>
         {lineup.mySide === "left" ? me : partner}
         {lineup.mySide === "left" ? partner : me}
-        <SwapButton onClick={onSwapSides} label="Swap sides with partner" />
+        <SwapButton onClick={onSwapSides} label={draft ? "Swap sides with partner" : "Swap sides with partner in every set"} />
       </div>
     </div>
   );
@@ -614,12 +640,16 @@ function SwapButton({ onClick, label }: { onClick: () => void; label: string }) 
 function SetDetail({
   set,
   formats,
+  nameOf,
+  onSwap,
   onPatch,
   onDelete,
   onClose,
 }: {
   set: PadelRow;
   formats: string[];
+  nameOf: (id: number | undefined) => string | undefined;
+  onSwap: (swaps: Partial<Swaps>) => void;
   onPatch: (p: SetPatch) => void;
   onDelete: () => void;
   onClose: () => void;
@@ -642,6 +672,12 @@ function SetDetail({
         </button>
       </div>
       <ScorePicker current={[set.gamesWon, set.gamesLost]} onPick={(w, l) => onPatch({ gamesWon: w, gamesLost: l })} />
+      <SidesRow
+        lineup={lineupOf(set)}
+        nameOf={nameOf}
+        us={{ label: "Switch us", onClick: () => onSwap({ swapUs: true }) }}
+        them={{ label: "Switch them", onClick: () => onSwap({ swapThem: true }) }}
+      />
       <div className="grid grid-cols-[4.5rem_1fr] gap-1.5">
         <input aria-label="Court" placeholder="Court" className={smallInput} key={`courtNumber-${set.courtNumber}`} {...text("courtNumber")} />
         <input type="url" inputMode="url" aria-label="Video URL" placeholder="Video URL" className={smallInput} key={`videoUrl-${set.videoUrl}`} {...text("videoUrl")} />
@@ -681,6 +717,63 @@ function SetDetail({
 }
 
 /** Common final scores as chips, plus steppers for anything else (e.g. an unfinished 5–4). */
+function applySwaps(l: Lineup, { swapUs, swapThem }: Swaps): Lineup {
+  return {
+    mySide: swapUs ? (l.mySide === "left" ? "right" : "left") : l.mySide,
+    partnerId: l.partnerId,
+    opponentLeft: swapThem ? l.opponentRight : l.opponentLeft,
+    opponentRight: swapThem ? l.opponentLeft : l.opponentRight,
+  };
+}
+
+type SideToggle = { label: string; on?: boolean; onClick: () => void };
+
+/** One set's sides as text ("vs L A · R B" over "w/ L You · R P"), with a ⇄ action per team. */
+function SidesRow({
+  lineup,
+  nameOf,
+  us,
+  them,
+}: {
+  lineup: Lineup;
+  nameOf: (id: number | undefined) => string | undefined;
+  us: SideToggle;
+  them: SideToggle;
+}) {
+  const partner = nameOf(lineup.partnerId) ?? "?";
+  const [ourLeft, ourRight] = lineup.mySide === "left" ? ["You", partner] : [partner, "You"];
+  const row = (tag: string, left: string, right: string, t: SideToggle) => (
+    <div className="flex items-center gap-2">
+      <span className="w-6 shrink-0 text-[10px] uppercase tracking-wide text-[var(--text-muted)] text-center">{tag}</span>
+      <span className="flex-1 min-w-0 truncate text-xs text-[var(--text)]">
+        <span className="text-[10px] text-[var(--text-muted)]">L </span>
+        {left}
+        <span className="text-[var(--text-muted)]"> · </span>
+        <span className="text-[10px] text-[var(--text-muted)]">R </span>
+        {right}
+      </span>
+      <button
+        type="button"
+        onClick={t.onClick}
+        aria-pressed={t.on}
+        className={`shrink-0 h-8 px-2.5 rounded-[8px] border text-[11px] font-medium transition-colors duration-200 ${
+          t.on
+            ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+            : "border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+        }`}
+      >
+        ⇄ {t.label}
+      </button>
+    </div>
+  );
+  return (
+    <div className="rounded-[10px] bg-[var(--surface-alt)] px-1 py-1 flex flex-col gap-1">
+      {row("vs", nameOf(lineup.opponentLeft) ?? "?", nameOf(lineup.opponentRight) ?? "?", them)}
+      {row("w/", ourLeft, ourRight, us)}
+    </div>
+  );
+}
+
 function ScorePicker({
   current,
   onPick,
@@ -798,7 +891,8 @@ function AddMatchSheet({
   return (
     <Sheet title="Next match" onClose={onClose}>
       <p className="text-xs text-[var(--text-muted)] mb-3">
-        A partner change is a new match. More sets with the same four people go under &ldquo;+ Set&rdquo;.
+        A partner change is a new match. Same four people, even if anyone switched sides? That&apos;s the same match: use
+        &ldquo;+ Set&rdquo; on it and tap ⇄.
       </p>
       <ul className="flex flex-col gap-2">
         {options.map((o, i) => (

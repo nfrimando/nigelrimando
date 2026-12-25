@@ -7,8 +7,9 @@ import { parseSetFields } from "@/lib/padel";
 
 /**
  * Add a set to an existing match. Date and lineup are copied from the match's
- * last set (lineup changes are match-level); set_number is the next free one.
- * Body: { matchId, gamesWon, gamesLost, format?, venue?, courtNumber?, videoUrl?, notes? }
+ * last set (who plays is match-level); set_number is the next free one. swapUs / swapThem switch
+ * court sides relative to the last set.
+ * Body: { matchId, gamesWon, gamesLost, swapUs?, swapThem?, format?, venue?, courtNumber?, videoUrl?, notes? }
  */
 export async function POST(req: NextRequest) {
   if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -29,16 +30,20 @@ export async function POST(req: NextRequest) {
     .limit(1);
   if (!last) return NextResponse.json({ error: "Match not found" }, { status: 404 });
 
+  // Same four people, sides switched since the last set: still the same match.
+  const swapUs = body.swapUs === true;
+  const swapThem = body.swapThem === true;
+
   const [row] = await db
     .insert(padelSets)
     .values({
       date: last.date,
       matchId,
       setNumber: sql`(SELECT COALESCE(MAX(set_number), 0) + 1 FROM padel_sets WHERE match_id = ${matchId})`,
-      teammateLeft: last.teammateLeft,
-      teammateRight: last.teammateRight,
-      opponentLeft: last.opponentLeft,
-      opponentRight: last.opponentRight,
+      teammateLeft: swapUs ? last.teammateRight : last.teammateLeft,
+      teammateRight: swapUs ? last.teammateLeft : last.teammateRight,
+      opponentLeft: swapThem ? last.opponentRight : last.opponentLeft,
+      opponentRight: swapThem ? last.opponentLeft : last.opponentRight,
       gamesWon: fields.gamesWon,
       gamesLost: fields.gamesLost,
       format: fields.format !== undefined ? fields.format : last.format,

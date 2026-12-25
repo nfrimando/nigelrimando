@@ -5,16 +5,25 @@ import { db } from "@/lib/db";
 import { padelMatches, padelSets } from "@/lib/schema";
 import { parseSetFields, renumberMatch } from "@/lib/padel";
 
-/** Per-set fields only. Lineup and type are match-level; date is day-level. */
+/**
+ * Per-set fields, plus { swapUs: true } / { swapThem: true } to switch court sides for this set only.
+ * Who plays is match-level; date is day-level.
+ */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await requireAuth())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const id = Number((await params).id);
-  const fields = parseSetFields(await req.json());
+  const body = await req.json();
+  const fields = parseSetFields(body);
   if ("error" in fields) return NextResponse.json(fields, { status: 400 });
 
   const [row] = await db
     .update(padelSets)
-    .set({ ...fields, updatedAt: sql`(unixepoch())` })
+    .set({
+      ...fields,
+      ...(body.swapUs === true ? { teammateLeft: sql`teammate_right`, teammateRight: sql`teammate_left` } : {}),
+      ...(body.swapThem === true ? { opponentLeft: sql`opponent_right`, opponentRight: sql`opponent_left` } : {}),
+      updatedAt: sql`(unixepoch())`,
+    })
     .where(eq(padelSets.id, id))
     .returning();
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
