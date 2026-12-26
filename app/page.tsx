@@ -492,7 +492,7 @@ export default async function Home() {
               </a>
             </div>
             <div className="mt-auto">
-              <PeopleDotsStrip days={dotDays} id="people-scroll" />
+              <PeopleDotsStrip days={dotDays} />
             </div>
             <div className="mt-3">
               <PeopleDotsLegend days={dotDays} />
@@ -533,8 +533,9 @@ export default async function Home() {
                 View habits →
               </a>
             </div>
-            <div id="milktea-scroll" className="overflow-x-auto scrollbar-none mt-auto">
-              <div className="flex justify-between gap-1 min-w-max">
+            {/* flex-row-reverse: the scroll starts at the right end, so the latest days show first (no JS). */}
+            <div className="flex flex-row-reverse overflow-x-auto scrollbar-none mt-auto">
+              <div className="flex-1 flex justify-between gap-1 min-w-max">
                 {milkTeaDays.map(({ date, count }) => {
                   const day = date.slice(8);
                   const intensity =
@@ -571,7 +572,6 @@ export default async function Home() {
                 })}
               </div>
             </div>
-            <script dangerouslySetInnerHTML={{ __html: `document.getElementById('milktea-scroll').scrollLeft=99999` }} />
             <div className="flex flex-wrap gap-x-3 gap-y-1 mt-3">
               {[
                 { label: "None", color: "#EFE8DF" },

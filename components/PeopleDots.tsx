@@ -13,37 +13,35 @@ function dayLabel(date: string): string {
 }
 
 /** A strip of day columns; each is a 2-wide stack of dots that grows upward, so busy days stand taller. */
-export function PeopleDotsStrip({ days, id }: { days: DotDay[]; id: string }) {
+export function PeopleDotsStrip({ days }: { days: DotDay[] }) {
   const rank = (c: LabelCategory | null) => (c ? CATEGORY_ORDER.indexOf(c) : CATEGORY_ORDER.length);
   return (
-    <>
-      <div id={id} className="overflow-x-auto scrollbar-none">
-        <div className="flex items-end justify-between gap-1.5 min-w-max">
-          {days.map((d) => {
-            const sorted = [...d.categories].sort((a, b) => rank(a) - rank(b));
-            return (
-              <div
-                key={d.date}
-                title={`${dayLabel(d.date)} · ${d.categories.length} ${d.categories.length === 1 ? "person" : "people"}`}
-                className="flex flex-col items-center gap-1.5"
-              >
-                <div className="flex flex-wrap-reverse gap-[2px] w-[18px]">
-                  {sorted.map((c, i) => (
-                    <span
-                      key={i}
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: c ? CATEGORY_COLOR[c] : UNGROUPED }}
-                    />
-                  ))}
-                </div>
-                <span className="text-[10px] text-muted font-mono">{d.date.slice(8)}</span>
+    // flex-row-reverse: the scroll starts at the right end, so the latest days show first (no JS).
+    <div className="flex flex-row-reverse overflow-x-auto scrollbar-none">
+      <div className="flex-1 flex items-end justify-between gap-1.5 min-w-max">
+        {days.map((d) => {
+          const sorted = [...d.categories].sort((a, b) => rank(a) - rank(b));
+          return (
+            <div
+              key={d.date}
+              title={`${dayLabel(d.date)} · ${d.categories.length} ${d.categories.length === 1 ? "person" : "people"}`}
+              className="flex flex-col items-center gap-1.5"
+            >
+              <div className="flex flex-wrap-reverse gap-[2px] w-[18px]">
+                {sorted.map((c, i) => (
+                  <span
+                    key={i}
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: c ? CATEGORY_COLOR[c] : UNGROUPED }}
+                  />
+                ))}
               </div>
-            );
-          })}
-        </div>
+              <span className="text-[10px] text-muted font-mono">{d.date.slice(8)}</span>
+            </div>
+          );
+        })}
       </div>
-      <script dangerouslySetInnerHTML={{ __html: `document.getElementById(${JSON.stringify(id)}).scrollLeft=99999` }} />
-    </>
+    </div>
   );
 }
 
