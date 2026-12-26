@@ -33,12 +33,13 @@
 
 /* ── Admin app (private pages) ─────────────────────────────────────────────
    Motion: 180–220ms fade/slide only, no bounce. */
+/* `backwards`, not `both`: a held final frame keeps a stacking context that traps fixed children under the nav. */
 @keyframes admin-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes admin-sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes admin-pop-in { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
-.admin-fade-in { animation: admin-fade-in 200ms ease-out both; }
-.admin-sheet-up { animation: admin-sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.admin-pop-in { animation: admin-pop-in 200ms ease-out both; }
+.admin-fade-in { animation: admin-fade-in 200ms ease-out backwards; }
+.admin-sheet-up { animation: admin-sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.admin-pop-in { animation: admin-pop-in 200ms ease-out backwards; }
 @media (prefers-reduced-motion: reduce) {
   .admin-fade-in, .admin-sheet-up, .admin-pop-in { animation: none; }
 }

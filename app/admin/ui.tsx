@@ -14,6 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import type { Exercise } from "@/lib/schema";
 
@@ -594,7 +595,11 @@ export function Sheet({
     };
   }, [id]);
 
-  return (
+  // Portalled to the admin root: rendered in place, an animated ancestor (the tab fade-in) makes its own
+  // stacking context, and the phone bottom bar (z-40, outside it) would cover the sheet's footer buttons.
+  if (typeof document === "undefined") return null;
+  const root = document.querySelector(".admin-app") ?? document.body;
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#171A1F]/35 sm:p-6 admin-fade-in"
       style={viewport ? { top: viewport.top, height: viewport.height, bottom: "auto" } : undefined}
@@ -628,7 +633,8 @@ export function Sheet({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    root,
   );
 }
 
