@@ -12,7 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import type { Expense } from "@/lib/schema";
-import { Card, Segmented, Spinner, inputClass, useFeedback } from "@/app/admin/ui";
+import { Card, MoneyBackBadge, Segmented, Spinner, expenseTotals, inputClass, isMoneyBack, signedPeso, useFeedback } from "@/app/admin/ui";
 import { ExpenseSheet } from "@/app/admin/ExpensesSection";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -203,7 +203,7 @@ export default function ExpensesAnalysis() {
   async function handleDelete(exp: Expense) {
     const ok = await confirm({
       title: `Delete “${exp.item}”?`,
-      body: `${php(exp.amount)} on ${exp.date}. This can’t be undone.`,
+      body: `${isMoneyBack(exp.amount) ? "Money back " : ""}${signedPeso(exp.amount)} on ${exp.date}. This can’t be undone.`,
       confirmLabel: "Delete",
       destructive: true,
     });
@@ -470,7 +470,8 @@ export default function ExpensesAnalysis() {
                   {!loadingDetail && (
                     <p className="text-xs text-[var(--text-muted)] mt-0.5">
                       {detailItems.length} expense{detailItems.length !== 1 ? "s" : ""} ·{" "}
-                      {php(detailItems.reduce((s, e) => s + e.amount, 0))}
+                      {php(expenseTotals(detailItems).net)}
+                      {expenseTotals(detailItems).back > 0 && ` · ${php(expenseTotals(detailItems).back)} back`}
                     </p>
                   )}
                 </div>
@@ -498,6 +499,11 @@ export default function ExpensesAnalysis() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-[var(--text)] truncate">{exp.item}</p>
+                            {isMoneyBack(exp.amount) && (
+                              <p className="mt-1">
+                                <MoneyBackBadge />
+                              </p>
+                            )}
                             <p className="text-xs text-[var(--text-muted)] mt-0.5">
                               {exp.category}
                               {exp.subcategory ? ` · ${exp.subcategory}` : ""}
@@ -513,8 +519,8 @@ export default function ExpensesAnalysis() {
                             )}
                           </div>
                           <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <span className="font-mono text-sm font-semibold text-[var(--text)]">
-                              {php(exp.amount)}
+                            <span className={`font-mono text-sm font-semibold ${isMoneyBack(exp.amount) ? "text-[var(--success)]" : "text-[var(--text)]"}`}>
+                              {signedPeso(exp.amount)}
                             </span>
                             <div className="flex gap-1">
                               <button

@@ -10,7 +10,9 @@ import {
   List,
   ListRow,
   LoadMore,
+  MoneyBackBadge,
   PageHeader,
+  Segmented,
   SearchField,
   Sheet,
   Skeleton,
@@ -21,14 +23,21 @@ import {
   inputClass,
   peso,
   primaryBtn,
+  expenseTotals,
+  isMoneyBack,
+  signedPeso,
   todayPH,
   useDebounced,
   useFeedback,
 } from "./ui";
 
 const PAGE_SIZE = 25;
+/** Filter-chip value for "only money back" (shares the category slot: the two never combine). */
+const MONEY_BACK = "__money_back__";
 
-type FormState = { date: string; category: string; subcategory: string; item: string; amount: string; shop: string; notes: string };
+type Kind = "spent" | "back";
+/** `amount` is always the positive number typed; `kind` gives the sign (money back is stored negative). */
+type FormState = { kind: Kind; date: string; category: string; subcategory: string; item: string; amount: string; shop: string; notes: string };
 export type ExpenseMeta = { categories: string[]; subcategories: string[]; items: string[]; shops: string[] };
 const EMPTY_META: ExpenseMeta = { categories: [], subcategories: [], items: [], shops: [] };
 
@@ -66,19 +75,27 @@ export function ExpenseSheet({
   const [form, setForm] = useState<FormState>(
     expense
       ? {
+          kind: isMoneyBack(expense.amount) ? "back" : "spent",
           date: expense.date,
           category: expense.category,
           subcategory: expense.subcategory ?? "",
           item: expense.item,
-          amount: String(expense.amount),
+          amount: String(Math.abs(expense.amount)),
           shop: expense.shop ?? "",
           notes: expense.notes ?? "",
         }
-      : { date: defaultDate ?? todayPH(), category: "", subcategory: "", item: "", amount: "", shop: "", notes: "" },
+      : { kind: "spent", date: defaultDate ?? todayPH(), category: "", subcategory: "", item: "", amount: "", shop: "", notes: "" },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const valid = form.item.trim() && form.category.trim() && form.amount.trim() && !Number.isNaN(Number(form.amount));
+  const back = form.kind === "back";
+  /** What the API stores: money back is a negative amount. */
+  const payload = (over: Partial<FormState> = {}) => {
+    const { kind, ...rest } = { ...form, ...over };
+    const abs = Math.abs(Number(rest.amount));
+    return { ...rest, amount: kind === "back" ? -abs : abs };
+  };
 
   async function save() {
     if (!valid) return setError("Amount, category and item are required.");
@@ -88,7 +105,7 @@ export function ExpenseSheet({
       const res = await fetch(expense ? `/api/admin/expenses/${expense.id}` : "/api/admin/expenses", {
         method: expense ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload()),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) return setError(json.error || "Couldn’t save.");
@@ -108,7 +125,7 @@ export function ExpenseSheet({
       const res = await fetch("/api/admin/expenses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, date: todayPH() }),
+        body: JSON.stringify(payload({ date: todayPH() })),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) return setError(json.error || "Couldn’t duplicate.");
@@ -122,7 +139,7 @@ export function ExpenseSheet({
 
   async function remove() {
     if (!expense) return;
-    if (!(await confirm({ title: `Delete ${expense.item}?`, body: `${peso(expense.amount)} on ${expense.date}. You can undo right after.`, confirmLabel: "Delete", destructive: true })))
+    if (!(await confirm({ title: `Delete ${expense.item}?`, body: `${isMoneyBack(expense.amount) ? "Money back " : ""}${signedPeso(expense.amount)} on ${expense.date}. You can undo right after.`, confirmLabel: "Delete", destructive: true })))
       return;
     setBusy(true);
     const res = await fetch(`/api/admin/expenses/${expense.id}`, { method: "DELETE" });
@@ -136,7 +153,7 @@ export function ExpenseSheet({
 
   return (
     <Sheet
-      title={expense ? "Edit expense" : "New expense"}
+      title={expense ? (back ? "Edit money back" : "Edit expense") : back ? "New money back" : "New expense"}
       onClose={onClose}
       footer={
         <>
@@ -147,7 +164,7 @@ export function ExpenseSheet({
           )}
           <button type="button" onClick={save} disabled={busy || !valid} className={`${primaryBtn} flex-1`}>
             {busy && <Spinner light />}
-            {expense ? "Save" : "Add expense"}
+            {expense ? "Save" : back ? "Add money back" : "Add expense"}
           </button>
         </>
       }
@@ -177,8 +194,20 @@ export function ExpenseSheet({
             </span>
           </button>
         )}
-        <div className="flex items-center gap-2 rounded-[16px] bg-[var(--surface-alt)] px-4 py-3">
-          <span className="font-mono text-2xl text-[var(--text-muted)]">₱</span>
+        <Segmented<Kind>
+          value={form.kind}
+          onChange={(v) => setForm((f) => ({ ...f, kind: v }))}
+          options={[
+            { value: "spent", label: "Spent" },
+            { value: "back", label: "Money back" },
+          ]}
+        />
+        <div
+          className={`flex items-center gap-2 rounded-[16px] px-4 py-3 transition-colors duration-200 ${
+            back ? "bg-[var(--success)]/10" : "bg-[var(--surface-alt)]"
+          }`}
+        >
+          <span className={`font-mono text-2xl ${back ? "text-[var(--success)]" : "text-[var(--text-muted)]"}`}>{back ? "+₱" : "₱"}</span>
           <input
             autoFocus={!expense}
             type="text"
@@ -187,8 +216,8 @@ export function ExpenseSheet({
             value={form.amount}
             onChange={(e) => set("amount")(e.target.value.replace(/[^0-9.]/g, ""))}
             placeholder="0.00"
-            aria-label="Amount in pesos"
-            className="flex-1 min-w-0 bg-transparent font-mono text-3xl tabular-nums text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]/40"
+            aria-label={back ? "Amount paid back to you, in pesos" : "Amount in pesos"}
+            className={`flex-1 min-w-0 bg-transparent font-mono text-3xl tabular-nums outline-none ${back ? "text-[var(--success)]" : "text-[var(--text)]"} placeholder:text-[var(--text-muted)]/40`}
           />
         </div>
         <Field label="Item">
@@ -218,8 +247,8 @@ export function ExpenseSheet({
           <Field label="Date">
             <input type="date" value={form.date} onChange={(e) => set("date")(e.target.value)} className={inputClass} />
           </Field>
-          <Field label="Notes">
-            <input value={form.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="Optional" className={inputClass} />
+          <Field label={back ? "From" : "Notes"}>
+            <input value={form.notes} onChange={(e) => set("notes")(e.target.value)} placeholder={back ? "Who paid you back" : "Optional"} className={inputClass} />
           </Field>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
@@ -227,6 +256,12 @@ export function ExpenseSheet({
       </form>
     </Sheet>
   );
+}
+
+/** Day heading total: net spend, plus "₱X back" when someone paid me back that day. */
+function dayTotal(rows: Expense[]): string {
+  const { net, back } = expenseTotals(rows);
+  return back > 0 ? `${signedPeso(net, 0)} · ${peso(back, 0)} back` : peso(net, 0);
 }
 
 export default function ExpensesSection() {
@@ -248,7 +283,8 @@ export default function ExpensesSection() {
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(PAGE_SIZE) });
       if (query) params.set("q", query);
-      if (cat) params.set("category", cat);
+      if (cat === MONEY_BACK) params.set("back", "1");
+      else if (cat) params.set("category", cat);
       const res = await fetch(`/api/admin/expenses?${params}`);
       if (res.ok) {
         const json = await res.json();
@@ -305,6 +341,9 @@ export default function ExpensesSection() {
           <button onClick={() => setCategory("")} className={`${chip(category === "")} shrink-0`}>
             All
           </button>
+          <button onClick={() => setCategory(category === MONEY_BACK ? "" : MONEY_BACK)} className={`${chip(category === MONEY_BACK)} shrink-0`}>
+            Money back
+          </button>
           {meta.categories.map((c) => (
             <button key={c} onClick={() => setCategory(category === c ? "" : c)} className={`${chip(category === c)} shrink-0`}>
               {c}
@@ -316,20 +355,33 @@ export default function ExpensesSection() {
       {!loaded ? (
         <Skeleton />
       ) : data.length === 0 ? (
-        <EmptyState title={q || category ? "Nothing matches." : "No expenses yet."} action={!q && !category && <button onClick={() => setSheet({})} className={primaryBtn}>+ Expense</button>} />
+        <EmptyState title={category === MONEY_BACK && !q ? "No money back yet." : q || category ? "Nothing matches." : "No expenses yet."} action={!q && !category && <button onClick={() => setSheet({})} className={primaryBtn}>+ Expense</button>} />
       ) : (
         <div className="flex flex-col gap-1">
           {groups.map(([date, rows]) => (
             <section key={date}>
-              <DateHeading date={date} right={peso(rows.reduce((s, r) => s + r.amount, 0), 0)} />
+              <DateHeading date={date} right={dayTotal(rows)} />
               <List className="mb-3">
                 {rows.map((r) => (
                   <ListRow
                     key={r.id}
                     onClick={() => setSheet({ expense: r })}
                     title={r.item}
-                    meta={[r.subcategory ? `${r.category} › ${r.subcategory}` : r.category, r.shop, r.notes].filter(Boolean).join(" · ")}
-                    trailing={<span className="font-mono text-sm tabular-nums text-[var(--text)]">{peso(r.amount)}</span>}
+                    meta={
+                      isMoneyBack(r.amount) ? (
+                        <>
+                          <MoneyBackBadge />{" "}
+                          {[r.notes && `from ${r.notes}`, r.subcategory ? `${r.category} › ${r.subcategory}` : r.category, r.shop].filter(Boolean).join(" · ")}
+                        </>
+                      ) : (
+                        [r.subcategory ? `${r.category} › ${r.subcategory}` : r.category, r.shop, r.notes].filter(Boolean).join(" · ")
+                      )
+                    }
+                    trailing={
+                      <span className={`font-mono text-sm tabular-nums ${isMoneyBack(r.amount) ? "text-[var(--success)]" : "text-[var(--text)]"}`}>
+                        {signedPeso(r.amount)}
+                      </span>
+                    }
                   />
                 ))}
               </List>
@@ -349,11 +401,11 @@ export default function ExpensesSection() {
             if (isNew) fetchPage(1, q, category);
             else setData((prev) => prev.map((e) => (e.id === row.id ? row : e)));
             fetchExpenseMeta().then(setMeta);
-            toast(isNew ? `Added ${peso(row.amount)}` : "Saved");
+            toast(isNew ? `Added ${isMoneyBack(row.amount) ? "money back " : ""}${signedPeso(row.amount)}` : "Saved");
           }}
           onDuplicated={(row) => {
             fetchPage(1, q, category);
-            toast(`Duplicated ${row.item} to today · ${peso(row.amount)}`, {
+            toast(`Duplicated ${row.item} to today · ${signedPeso(row.amount)}`, {
               action: {
                 label: "Undo",
                 run: async () => {

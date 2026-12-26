@@ -79,6 +79,35 @@ export function peso(v: number, decimals = 2): string {
   return `₱${v.toLocaleString("en-PH", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }
 
+/** An expense with a negative amount is money back: someone paid me back (who goes in `notes`). */
+export function isMoneyBack(amount: number): boolean {
+  return amount < 0;
+}
+
+/** Expense amount as shown to a person: "₱120.00" spent, "+₱900.00" money back. */
+export function signedPeso(amount: number, decimals = 2): string {
+  return amount < 0 ? `+${peso(-amount, decimals)}` : peso(amount, decimals);
+}
+
+/** Net and money-back totals of a set of expenses (net = spent − back). */
+export function expenseTotals(rows: { amount: number }[]): { net: number; back: number } {
+  let net = 0;
+  let back = 0;
+  for (const r of rows) {
+    net += r.amount;
+    if (r.amount < 0) back -= r.amount;
+  }
+  return { net, back };
+}
+
+export function MoneyBackBadge() {
+  return (
+    <span className="inline-flex items-center rounded-full bg-[var(--success)]/12 px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--success)]">
+      Money back
+    </span>
+  );
+}
+
 /** Compact number: 72.5 → "72.5", 80 → "80". */
 export function n(v: number | null | undefined): string {
   if (v == null) return "—";

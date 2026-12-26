@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { sessionOptions, SessionData } from "@/lib/session";
 import { db } from "@/lib/db";
 import { expenses } from "@/lib/schema";
-import { and, desc, eq, getTableColumns, gte, like, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, like, lt, lte, or, sql } from "drizzle-orm";
 
 async function requireAuth() {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
   const from = searchParams.get("from")?.trim() ?? "";
   const to = searchParams.get("to")?.trim() ?? "";
   const category = searchParams.get("category")?.trim() ?? "";
+  // back=1: only money back (negative amounts = someone paid me back).
+  const onlyBack = searchParams.get("back") === "1";
   const offset = (page - 1) * limit;
 
   const conditions = [];
@@ -42,6 +44,7 @@ export async function GET(req: NextRequest) {
   if (from) conditions.push(gte(expenses.date, from));
   if (to) conditions.push(lte(expenses.date, to));
   if (category) conditions.push(eq(expenses.category, category));
+  if (onlyBack) conditions.push(lt(expenses.amount, 0));
 
   const condition = conditions.length > 0 ? and(...conditions) : undefined;
 

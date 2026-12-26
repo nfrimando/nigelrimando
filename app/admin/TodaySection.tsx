@@ -13,14 +13,14 @@ import { HabitDaySheet, entryText, entryTone, fetchEntriesFor, fetchHabitList, t
 import { NewTripSheet } from "./TransportsSection";
 import { LogInteractionsSheet } from "./InteractionsSection";
 import { NewWorkoutSheet, type WorkoutSummary } from "./WorkoutsSection";
-import { Card, Spinner, formatDay, iconBtn, labelClass, peso, relativeDay, shiftDay, todayPH, useFeedback } from "./ui";
+import { Card, Spinner, formatDay, iconBtn, isMoneyBack, labelClass, peso, relativeDay, shiftDay, signedPeso, todayPH, useFeedback } from "./ui";
 
 type DayContext = {
   interactions: { id: number; personName: string | null; personNickname: string | null; note: string | null; sentiment: number | null; labels: string[] }[];
   gymSets: number;
   padelSets: number;
   trips: number;
-  expenses: { count: number; total: number };
+  expenses: { count: number; total: number; back: number };
 };
 type JournalDay = { questions: JournalQuestion[]; answers: JournalAnswer[]; jots: Thought[]; context: DayContext };
 type Quick = "jot" | "expense" | "trip" | "people" | "habits" | "workout" | null;
@@ -245,8 +245,12 @@ export default function TodaySection() {
         <Tile
           icon="Expenses"
           title="Spent"
-          value={c ? (c.expenses.count ? peso(c.expenses.total, 0) : "₱0") : "—"}
-          sub={c && c.expenses.count ? `${c.expenses.count} ${c.expenses.count === 1 ? "item" : "items"}` : undefined}
+          value={c ? (c.expenses.count ? signedPeso(c.expenses.total, 0) : "₱0") : "—"}
+          sub={
+            c && c.expenses.count
+              ? `${c.expenses.count} ${c.expenses.count === 1 ? "item" : "items"}${c.expenses.back > 0 ? ` · ${peso(c.expenses.back, 0)} back` : ""}`
+              : undefined
+          }
           href={tabHref("Expenses")}
           onAdd={() => setQuick("expense")}
           addLabel="New expense"
@@ -277,7 +281,7 @@ export default function TodaySection() {
       </div>
 
       {quick === "jot" && <JotSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={() => saved("Jot added")} />}
-      {quick === "expense" && <ExpenseSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={(r) => saved(`Added ${peso(r.amount)}`)} />}
+      {quick === "expense" && <ExpenseSheet defaultDate={date} onClose={() => setQuick(null)} onSaved={(r) => saved(`Added ${isMoneyBack(r.amount) ? "money back " : ""}${signedPeso(r.amount)}`)} />}
       {quick === "trip" && <NewTripSheet date={date} onClose={() => setQuick(null)} onSaved={() => saved("Trip added")} />}
       {quick === "people" && <LogInteractionsSheet date={date} onClose={() => setQuick(null)} onSaved={() => saved("Logged")} />}
       {quick === "habits" && <HabitDaySheet date={date} habits={habits} onClose={() => setQuick(null)} onSaved={() => saved("Habits saved")} />}

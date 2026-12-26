@@ -78,7 +78,12 @@ export async function GET(
         .from(transports)
         .where(eq(transports.date, date)),
       db
-        .select({ n: count(), total: sum(expenses.amount) })
+        .select({
+          n: count(),
+          total: sum(expenses.amount),
+          // Money back = negative amounts (someone paid me back), as a positive sum.
+          back: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.amount} < 0 THEN -${expenses.amount} END), 0)`,
+        })
         .from(expenses)
         .where(eq(expenses.date, date)),
       labelsForInteractionsBetween(date, date),
@@ -99,7 +104,7 @@ export async function GET(
       gymSets: setCount.n,
       padelSets: padelCount.n,
       trips: tripCount.n,
-      expenses: { count: expenseTotal.n, total: Number(expenseTotal.total ?? 0) },
+      expenses: { count: expenseTotal.n, total: Number(expenseTotal.total ?? 0), back: Number(expenseTotal.back ?? 0) },
     },
   });
 }

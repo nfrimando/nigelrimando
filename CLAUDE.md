@@ -265,6 +265,16 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   unknown). The API canonicalises it (`lib/habit-input.ts`) and `expandShops()` in `lib/habits.ts` is the only place that
   rule is applied. Pre-2025-08-14 history (counts and shops) was backfilled from milk-tea expenses, excluding treats.
 
+## Expenses (money back)
+
+- **Money back = negative `amount`.** When I pay for others and they pay me back, the payback is an expense row
+  with a negative amount, and `notes` says who paid. There's no column for this: it comes from the sign
+  (`isMoneyBack()` in `app/admin/ui.tsx`). Every negative counts, including the few income-like rows.
+- **UI:** `ExpenseSheet` has a Spent | Money back toggle and always shows a positive amount (it sends the sign).
+  Rows show a "Money back" badge and `+₱` (`signedPeso`, `MoneyBackBadge`). Totals are **net** (spent − back) with a
+  "₱X back" split (`expenseTotals`). The day context in `GET /api/admin/journal/[date]` returns `expenses.back`, and
+  `GET /api/admin/expenses?back=1` lists only money back.
+
 ## Interactions & people groups
 
 Private: who I interacted with each day and its effect on my day. Names never appear on public pages; analysis

@@ -54,7 +54,7 @@ type DayContext = {
   gymSets: number;
   padelSets: number;
   trips: number;
-  expenses: { count: number; total: number };
+  expenses: { count: number; total: number; back: number };
 };
 
 type DayData = {
@@ -805,7 +805,8 @@ export default function JournalShell() {
                       {ctx.trips > 0 && <span className={pillClass}>{ctx.trips} e-bike trips</span>}
                       {ctx.expenses.count > 0 && (
                         <span className={pillClass}>
-                          ₱{ctx.expenses.total.toLocaleString("en-PH", { maximumFractionDigits: 0 })} spent
+                          {ctx.expenses.total < 0 ? "+" : ""}₱{Math.abs(ctx.expenses.total).toLocaleString("en-PH", { maximumFractionDigits: 0 })} {ctx.expenses.total < 0 ? "net back" : "spent"}
+                          {ctx.expenses.back > 0 && ` · ₱${ctx.expenses.back.toLocaleString("en-PH", { maximumFractionDigits: 0 })} back`}
                         </span>
                       )}
                     </div>
