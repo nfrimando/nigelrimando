@@ -1,5 +1,5 @@
 // 2026 Wrapped generator. Read-only: SELECTs only (enforced in data.ts).
-//   npm run wrapped        → public/reports/wrapped-<last logged day>.html + scripts/wrapped-2026/out/cards.html
+//   npm run wrapped        → public/reports/wrapped-<last logged day>.html + scripts/wrapped-2026/out/{cards,stories}.html
 // Brief: docs/wrapped-2026.md
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +16,7 @@ async function main() {
 
   const report = reportHtml(w);
   const cards = cardsHtml(w);
+  const stories = cardsHtml(w, "story");
 
   // Privacy guard: fail if a person's name, a private place or a banned word appears anywhere in the output
   // (page source included). Allowed public strings (padel venues, the milk tea shops shown, my own byline) are
@@ -23,7 +24,7 @@ async function main() {
   const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const decode = (s: string) => s.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
   const problems: string[] = [];
-  for (const [file, html] of [["report", report], ["cards", cards]] as const) {
+  for (const [file, html] of [["report", report], ["cards", cards], ["stories", stories]] as const) {
     let text = decode(html);
     const allowed = [...banned.venues, ...w.tea.shops.top.map((s) => s.shop), "Nigel Rimando"];
     for (const v of allowed) text = text.replace(new RegExp(escRe(v), "gi"), " ");
@@ -50,9 +51,10 @@ async function main() {
   const outDir = path.join(__dirname, "out");
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, "cards.html"), cards);
+  fs.writeFileSync(path.join(outDir, "stories.html"), stories);
 
   console.log(`[wrapped] privacy guard passed (${banned.names.length} names, ${banned.places.length} places checked)`);
-  console.log(`[wrapped] wrote public/reports/${name} (${(report.length / 1024).toFixed(0)} KB) and scripts/wrapped-2026/out/cards.html`);
+  console.log(`[wrapped] wrote public/reports/${name} (${(report.length / 1024).toFixed(0)} KB) and scripts/wrapped-2026/out/{cards,stories}.html`);
   console.log(`[wrapped] data through ${w.lastLogged}: ${w.tea.cups} cups · ${w.bike.rides} rides · ${w.pad.sets} sets · ${w.g.workouts} workouts`);
 }
 

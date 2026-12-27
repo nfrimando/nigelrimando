@@ -220,6 +220,24 @@ async function people() {
     [FROM, TO],
   );
 
+  // New faces: people whose first-ever interaction (history goes back to 2023) falls in the year, and whether
+  // they came in through the top-level "Padel" group that day. Counts and dates only, never who.
+  const firsts = await select<{ f: string; padel: number }>(
+    `select x.f,
+            max(case when r.name = 'Padel' then 1 else 0 end) padel
+     from (select person_id, min(entry_date) f from interactions group by person_id) x
+     left join interaction_labels il on il.person_id = x.person_id and il.entry_date = x.f
+     left join label_ancestors la on la.label_id = il.label_id
+     left join relationship_labels r on r.id = la.ancestor_id and r.parent_id is null
+     where x.f between ? and ?
+     group by x.person_id`,
+    [FROM, TO],
+  );
+  const people = await select<{ n: number }>(
+    `select count(distinct person_id) n from interactions where entry_date between ? and ?`,
+    [FROM, TO],
+  );
+
   const logged = new Set(days.map((r) => r.d));
   const byCat = new Map<LabelCategory, Set<string>>();
   for (const r of cat) {
@@ -253,8 +271,10 @@ async function people() {
       for (const r of cat) (m[r.d] ??= []).push(r.c);
       return m;
     })(),
-    /** Dates with someone from work (presence only), for the "work on weekends" card. */
-    workDays: [...(byCat.get("work") ?? [])].sort(),
+    /** People seen this year (a floor before LOG_ALL_SINCE, when only the top five a day were logged). */
+    people: Number(people[0]?.n ?? 0),
+    /** First-ever meetings this year: one entry per new person (date, met through padel). */
+    newFaces: firsts.map((r) => ({ date: r.f, padel: Number(r.padel) === 1 })),
     logAllSince: LOG_ALL_SINCE,
   };
 }

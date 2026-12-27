@@ -284,6 +284,10 @@ export function buildTopics(w: Wrapped): { topics: Topic[]; overview: Topic } {
   const WITH: Record<string, string> = { hobby: "sport & hobby people", work: "work people", family: "family", school: "school friends", community: "community people", other: "people" };
   const shown = ppl.presence.filter((p) => p.days >= 5);
   const cats = (d: string): LabelCategory[] => [...(ppl.dayCats[d] ?? [])].sort((a, b) => CATEGORY_ORDER.indexOf(a) - CATEGORY_ORDER.indexOf(b));
+  // New faces: padel wins the day's colour if anyone that day came through padel.
+  const newFaceDays = new Map<string, boolean>();
+  for (const f of ppl.newFaces) newFaceDays.set(f.date, (newFaceDays.get(f.date) ?? false) || f.padel);
+  const viaPadel = ppl.newFaces.filter((f) => f.padel).length;
   const people: Topic = {
     id: "people", tab: "People",
     hero: { big: `${ppl.loggedDays}`, unit: `of ${elapsed} days with people in them`, line: "Who filled my days, by where I know them from. Groups only, never names." },
@@ -309,14 +313,22 @@ export function buildTopics(w: Wrapped): { topics: Topic[]; overview: Topic } {
       { kicker: "groups", big: String(ppl.groups), text: "different groups showed up this year: schools, teams, courts, family. One square each.", viz: squares(ppl.groups) },
     ].filter((i) => i.big),
     logged: `<p>Each day I log who I spent time with, and each person is tagged by where I know them from (a school, a team, the padel courts, family). Names stay private.</p><p>Until ${fmtDate(ppl.logAllSince)} I only logged the top five people of the day; after it, everyone. So this page never compares how many people, only whether a group showed up. A day can count for several groups.</p>`,
-    card: work
-      ? {
-          big: pct(work.weekendShare), unit: "of my weekends had work people in them", joke: "Working on it.",
-          small: `people logged on ${ppl.loggedDays} of ${elapsed} days`,
-          grid: { values: Object.fromEntries(ppl.workDays.map((d) => [d, weekday(d) >= 5 ? 2 : 1])), dailyLog: false, level: (v) => (v >= 2 ? 4 : v > 0 ? 1 : 0), tip: () => "", shades: ramp(CATEGORY_COLOR.work) },
-          legend: legend([{ kind: "lit", label: "work, on a weekend" }, { kind: "lit", label: "work, on a weekday", color: ramp(CATEGORY_COLOR.work)[1] }, { kind: "unlit", label: "no work people" }, ...futureLegend], { shades: ramp(CATEGORY_COLOR.work) }),
-        }
-      : { big: String(ppl.loggedDays), unit: "days with people in them", joke: "", small: "" },
+    card: {
+      big: n0(ppl.newFaces.length), unit: "new faces in my days",
+      joke: viaPadel
+        ? `${viaPadel} of them I met across a padel net. Cheaper than networking events.`
+        : "People I had never logged before this year.",
+      small: `${n0(ppl.people)} people in my days · ${n0(newFaceDays.size)} days I met someone new`,
+      grid: {
+        values: Object.fromEntries([...newFaceDays].map(([d, padel]) => [d, padel ? 2 : 1])),
+        dailyLog: false, level: (v) => (v >= 2 ? 4 : v > 0 ? 2 : 0), tip: () => "", shades: ramp(HUE.people),
+      },
+      legend: legend([
+        { kind: "lit", label: "met someone new at padel", color: ramp(HUE.people)[4] },
+        { kind: "lit", label: "met someone new elsewhere", color: ramp(HUE.people)[2] },
+        { kind: "unlit", label: "no new faces" }, ...futureLegend,
+      ]),
+    },
     lit: ppl.loggedDays, hue: HUE.people,
   };
 
@@ -518,9 +530,28 @@ ${all.map(panel).join("")}
 `;
 }
 
-// ── Instagram cards (1080×1350) ─────────────────────────────────────────────
+// ── Instagram cards: post 1080×1350 (4:5 feed carousel), story 1080×1920 (9:16) ──
 
-export function cardsHtml(w: Wrapped) {
+/** Story overrides. Top ~250px and bottom ~260px stay clear: Instagram covers them with the profile bar and reply box. */
+const STORY_CSS = `
+.ig{height:1920px;padding:250px 88px 260px}
+.ig .num{margin-top:56px}
+.ig .big{font-size:260px}
+.ig .unit{font-size:66px;margin-top:22px}
+.ig .joke{font-size:42px;margin-top:36px}
+.ig .legend{font-size:24px;gap:12px 30px;margin-top:26px}
+.ig .legend i{width:22px;height:22px}
+.ig .foot{font-size:27px}
+.ig .cat{width:64px;height:64px}
+.ig .cat.big{width:140px;height:140px}
+.ig h1{font-size:140px;margin-top:48px}
+.cover h1{font-size:108px}
+.cover .minis{grid-template-columns:repeat(2,1fr);gap:28px 40px;margin:52px 0 auto}
+.cover .minis p{font-size:24px}
+.end .url{font-size:52px}`;
+
+export function cardsHtml(w: Wrapped, format: "post" | "story" = "post") {
+  const story = format === "story";
   const { topics, overview } = buildTopics(w);
   const card = (i: number, t: Topic) => `
 <section class="ig" style="${hueVars(t.hue)}" id="card-${String(i).padStart(2, "0")}-${t.id}">
@@ -533,9 +564,9 @@ export function cardsHtml(w: Wrapped) {
 
   const cover = `
 <section class="ig cover" id="card-00-cover">
-  <p class="kick">${YEAR} wrapped</p>
+  <div class="top"><p class="kick">${YEAR} wrapped</p><span class="cue">${story ? "tap" : "swipe"} →</span></div>
   <h1>My ${YEAR},<br>one square<br>a day.</h1>
-  <p class="joke">${esc(`${topics.length} things I tracked, ${YEAR_DAYS.length} squares each. Swipe to see which ones filled up.`)}</p>
+  <p class="joke">${esc(`${topics.length} things I tracked, ${YEAR_DAYS.length} squares each. ${story ? "Tap through" : "Swipe"} to see which ones filled up.`)}</p>
   <div class="minis">${[...topics].sort((a, b) => b.lit - a.lit).map((t) => `<div><p>${esc(t.tab)}</p>${gridSvg(t.grid, w.lastLogged, { tips: false, labels: false })}</div>`).join("")}<div><p>All ${topics.length} at once</p>${gridSvg(overview.grid, w.lastLogged, { tips: false, labels: false })}</div></div>
   <div class="foot"><span>${esc(overview.hero.big)} days everything lit up</span>${cat()}</div>
 </section>`;
@@ -550,7 +581,7 @@ export function cardsHtml(w: Wrapped) {
 </section>`;
 
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>${YEAR} Wrapped cards</title>${FONTS}
+<html lang="en"><head><meta charset="utf-8"><title>${YEAR} Wrapped ${format === "story" ? "stories" : "cards"}</title>${FONTS}
 <style>${BASE_CSS}
 body{padding:40px;display:grid;gap:40px;justify-content:center;background:#ddd}
 .ig{width:1080px;height:1350px;background:${C.bg};padding:84px 88px 72px;display:flex;flex-direction:column;position:relative;overflow:hidden}
@@ -571,6 +602,9 @@ body{padding:40px;display:grid;gap:40px;justify-content:center;background:#ddd}
 .cover .minis{margin:auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:26px 30px}
 .cover .minis p{font-family:"JetBrains Mono",monospace;font-size:20px;color:${C.muted};margin-bottom:8px}
 .end .url{margin-top:auto;font-family:"JetBrains Mono",monospace;font-size:44px;color:${C.accent}}
+.ig .top{display:flex;justify-content:space-between;align-items:center}
+.ig .cue{font-family:"JetBrains Mono",monospace;font-size:30px;font-weight:600;color:${C.bg};background:${C.accent};padding:12px 28px;border-radius:999px}
+${format === "story" ? STORY_CSS : ""}
 </style></head>
 <body>
 ${SPRITE}
