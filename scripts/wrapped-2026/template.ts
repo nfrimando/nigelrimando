@@ -530,17 +530,13 @@ ${all.map(panel).join("")}
 `;
 }
 
-// ── Instagram cards: post 1080×1350 (4:5 feed carousel), story 1080×1920 (9:16) ──
+// ── Instagram: post cards 1080×1350 (4:5 carousel), stories 1080×1920 (9:16) ──
+// Posts: cover, one card per topic, end. Stories: cover, one frame per insight, end.
 
 /** Story overrides. Top ~250px and bottom ~260px stay clear: Instagram covers them with the profile bar and reply box. */
 const STORY_CSS = `
 .ig{height:1920px;padding:250px 88px 260px}
-.ig .num{margin-top:56px}
-.ig .big{font-size:260px}
-.ig .unit{font-size:66px;margin-top:22px}
 .ig .joke{font-size:42px;margin-top:36px}
-.ig .legend{font-size:24px;gap:12px 30px;margin-top:26px}
-.ig .legend i{width:22px;height:22px}
 .ig .foot{font-size:27px}
 .ig .cat{width:64px;height:64px}
 .ig .cat.big{width:140px;height:140px}
@@ -548,7 +544,23 @@ const STORY_CSS = `
 .cover h1{font-size:108px}
 .cover .minis{grid-template-columns:repeat(2,1fr);gap:28px 40px;margin:52px 0 auto}
 .cover .minis p{font-size:24px}
-.end .url{font-size:52px}`;
+.end .url{font-size:52px}
+.steps{display:flex;gap:8px;margin-top:40px}
+.steps i{flex:1;height:8px;border-radius:4px;background:${C.unlit}}
+.steps i.on{background:var(--hue)}
+.ins .ik{font-family:"JetBrains Mono",monospace;font-size:34px;font-weight:600;color:var(--hue);margin-top:72px;text-transform:lowercase}
+.ins .ib{font-family:"Inter Tight",sans-serif;font-weight:700;line-height:.95;letter-spacing:-.04em;margin-top:24px;color:${C.text}}
+.ins .iv{margin:auto 0}
+.ins .bars{gap:24px}
+.ins .bar{font-size:30px;gap:20px;grid-template-columns:minmax(0,8.5em) 1fr auto}
+.ins .bar .bt{height:24px;border-radius:12px}
+.ins .bar .bt b{border-radius:12px}
+.ins .bar .bv{font-size:28px}
+.ins .squares{gap:12px}
+.ins .squares i{width:44px;height:44px;border-radius:10px}`;
+
+/** The big line shrinks as it gets longer, so a word fits as well as a number. */
+const bigSize = (t: string) => (t.length <= 4 ? 260 : t.length <= 7 ? 200 : t.length <= 11 ? 140 : 104);
 
 export function cardsHtml(w: Wrapped, format: "post" | "story" = "post") {
   const story = format === "story";
@@ -566,13 +578,28 @@ export function cardsHtml(w: Wrapped, format: "post" | "story" = "post") {
 <section class="ig cover" id="card-00-cover">
   <div class="top"><p class="kick">${YEAR} wrapped</p><span class="cue">${story ? "tap" : "swipe"} →</span></div>
   <h1>My ${YEAR},<br>one square<br>a day.</h1>
-  <p class="joke">${esc(`${topics.length} things I tracked, ${YEAR_DAYS.length} squares each. ${story ? "Tap through" : "Swipe"} to see which ones filled up.`)}</p>
+  <p class="joke">${esc(`${topics.length} things I tracked, ${YEAR_DAYS.length} squares each. ${story ? "Tap through for the best bits." : "Swipe to see which ones filled up."}`)}</p>
   <div class="minis">${[...topics].sort((a, b) => b.lit - a.lit).map((t) => `<div><p>${esc(t.tab)}</p>${gridSvg(t.grid, w.lastLogged, { tips: false, labels: false })}</div>`).join("")}<div><p>All ${topics.length} at once</p>${gridSvg(overview.grid, w.lastLogged, { tips: false, labels: false })}</div></div>
   <div class="foot"><span>${esc(overview.hero.big)} days everything lit up</span>${cat()}</div>
 </section>`;
 
+  // Stories: one frame per insight, numbered across the whole set so the files sort in order.
+  const frames = topics.flatMap((t) => t.insights.map((ins, k) => ({ t, ins, k })));
+  const frame = (n: number, { t, ins, k }: (typeof frames)[number]) => `
+<section class="ig ins" style="${hueVars(t.hue)}" id="card-${String(n).padStart(2, "0")}-${t.id}-${k + 1}">
+  <p class="kick">${esc(t.tab)} · ${k + 1} of ${t.insights.length}</p>
+  <div class="steps">${t.insights.map((_, j) => `<i${j <= k ? ' class="on"' : ""}></i>`).join("")}</div>
+  <p class="ik">${esc(ins.kicker)}</p>
+  <p class="ib" style="font-size:${bigSize(ins.big)}px">${esc(ins.big)}</p>
+  <p class="joke">${esc(ins.text)}</p>
+  <div class="iv">${ins.viz}</div>
+  <div class="foot"><span>${esc(t.tab.toLowerCase())} · ${YEAR}</span>${cat()}</div>
+</section>`;
+  const middle = story ? frames.map((f, i) => frame(i + 1, f)).join("") : topics.map((t, i) => card(i + 1, t)).join("");
+  const endN = story ? frames.length + 1 : topics.length + 1;
+
   const end = `
-<section class="ig end" id="card-${String(topics.length + 1).padStart(2, "0")}-end">
+<section class="ig end" id="card-${String(endN).padStart(2, "0")}-end">
   <p class="kick">the full thing</p>
   <h1>Every square,<br>with the details.</h1>
   <p class="joke">Five tabs, five insights each. All computed from my own tracker.</p>
@@ -581,7 +608,7 @@ export function cardsHtml(w: Wrapped, format: "post" | "story" = "post") {
 </section>`;
 
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>${YEAR} Wrapped ${format === "story" ? "stories" : "cards"}</title>${FONTS}
+<html lang="en"><head><meta charset="utf-8"><title>${YEAR} Wrapped ${story ? "stories" : "cards"}</title>${FONTS}
 <style>${BASE_CSS}
 body{padding:40px;display:grid;gap:40px;justify-content:center;background:#ddd}
 .ig{width:1080px;height:1350px;background:${C.bg};padding:84px 88px 72px;display:flex;flex-direction:column;position:relative;overflow:hidden}
@@ -604,12 +631,12 @@ body{padding:40px;display:grid;gap:40px;justify-content:center;background:#ddd}
 .end .url{margin-top:auto;font-family:"JetBrains Mono",monospace;font-size:44px;color:${C.accent}}
 .ig .top{display:flex;justify-content:space-between;align-items:center}
 .ig .cue{font-family:"JetBrains Mono",monospace;font-size:30px;font-weight:600;color:${C.bg};background:${C.accent};padding:12px 28px;border-radius:999px}
-${format === "story" ? STORY_CSS : ""}
+${story ? STORY_CSS : ""}
 </style></head>
 <body>
 ${SPRITE}
 ${cover}
-${topics.map((t, i) => card(i + 1, t)).join("")}
+${middle}
 ${end}
 </body></html>
 `;

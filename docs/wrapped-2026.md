@@ -82,6 +82,6 @@ appears as a small recurring detail.
 - `npm run wrapped` → `scripts/wrapped-2026/generate.ts` (SELECTs only) writes
   `public/reports/wrapped-<last logged day>.html` and `scripts/wrapped-2026/out/{cards,stories}.html`. A privacy guard
   fails the run if a person's name or a banned term appears in any of them.
-- `npm run wrapped:cards` → screenshots the cards (gitignored) for Instagram: `out/cards/*.png` = feed carousel posts
-  (1080×1350, 4:5), `out/stories/*.png` = stories (1080×1920, 9:16; top ~250px and bottom ~260px kept clear for
-  Instagram's overlays).
+- `npm run wrapped:cards` → screenshots (gitignored) for Instagram. `out/cards/*.png` = feed carousel (1080×1350, 4:5):
+  cover, one card per topic, end. `out/stories/*.png` = stories (1080×1920, 9:16): cover, one frame per report insight,
+  end; top ~250px and bottom ~260px stay clear for Instagram's overlays.

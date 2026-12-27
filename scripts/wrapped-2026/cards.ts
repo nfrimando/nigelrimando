@@ -1,5 +1,5 @@
-// Screenshots each Instagram card from out/cards.html (post, 1080×1350) to out/cards/NN-<topic>.png
-// and from out/stories.html (story, 1080×1920) to out/stories/NN-<topic>.png.
+// Screenshots each Instagram card from out/cards.html (posts, 1080×1350) to out/cards/NN-<topic>.png
+// and from out/stories.html (stories, 1080×1920) to out/stories/NN-<topic>[-<insight>].png.
 //   npm run wrapped:cards   (run `npm run wrapped` first)
 import fs from "node:fs";
 import path from "node:path";
