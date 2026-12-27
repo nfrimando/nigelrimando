@@ -21,6 +21,7 @@ import {
   relativeDay,
   todayPH,
 } from "@/app/admin/ui";
+import { READINESS_META, type Readiness } from "@/lib/readiness";
 
 export type WorkoutSummary = {
   id: number;
@@ -28,6 +29,7 @@ export type WorkoutSummary = {
   block: string | null;
   week: number | null;
   label: string | null;
+  readiness: Readiness | null;
   setCount: number;
   loggedCount: number;
   exercises: string[];
@@ -105,7 +107,15 @@ export default function WorkoutsSection() {
                 key={w.id}
                 href={`/admin/workouts/${w.id}`}
                 leading={
-                  <span className="w-10 h-10 rounded-[12px] bg-[var(--surface-alt)] flex flex-col items-center justify-center leading-none">
+                  <span className="relative w-10 h-10 rounded-[12px] bg-[var(--surface-alt)] flex flex-col items-center justify-center leading-none">
+                    {w.readiness && (
+                      <span
+                        className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full ring-2 ring-[var(--surface)]"
+                        style={{ background: READINESS_META[w.readiness].color }}
+                        title={`${READINESS_META[w.readiness].label}: ${READINESS_META[w.readiness].hint}`}
+                        aria-label={`${READINESS_META[w.readiness].label} day`}
+                      />
+                    )}
                     <span className="text-[9px] uppercase tracking-wide text-[var(--text-muted)]">
                       {new Date(w.date + "T00:00:00").toLocaleDateString("en-US", { month: "short" })}
                     </span>

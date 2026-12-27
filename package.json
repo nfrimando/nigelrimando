@@ -14,7 +14,9 @@
     "db:seed-expenses": "tsx scripts/seed-expenses.ts",
     "db:seed-habits": "tsx scripts/seed-habits.ts",
     "db:seed-notes": "tsx scripts/seed-notes.ts",
-    "db:dedup-thoughts": "tsx scripts/dedup-thoughts.ts"
+    "db:dedup-thoughts": "tsx scripts/dedup-thoughts.ts",
+    "wrapped": "tsx scripts/wrapped-2026/generate.ts",
+    "wrapped:cards": "tsx scripts/wrapped-2026/cards.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.3",
@@ -36,6 +38,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "playwright": "^1.66.1",
     "tailwindcss": "^4",
     "tsx": "^4.22.1",
     "typescript": "^5"

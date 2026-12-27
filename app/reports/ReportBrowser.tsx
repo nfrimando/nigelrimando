@@ -37,8 +37,8 @@ export default function ReportBrowser({
   const filtered = useMemo(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     return reports.filter((r) => {
-      if (dataset && r.dataset !== dataset) return false;
-      const haystack = [r.title, r.summary ?? "", r.datasetLabel].join(" ").toLowerCase();
+      if (dataset && !r.datasets.some((d) => d.key === dataset)) return false;
+      const haystack = [r.title, r.summary ?? "", ...r.datasets.map((d) => d.label)].join(" ").toLowerCase();
       return terms.every((t) => haystack.includes(t));
     });
   }, [reports, dataset, query]);
@@ -105,9 +105,13 @@ function ReportCard({ report: r }: { report: ReportCardData }) {
       href={`/reports/${r.slug}`}
       className="group rounded-[20px] bg-surface border border-border p-7 flex flex-col gap-3 hover:border-accent/40 hover:shadow-sm transition-all duration-200"
     >
-      <div className="flex items-center justify-between gap-2">
-        <Badge variant="accent">{r.datasetLabel}</Badge>
-        <span className="text-[10px] font-mono text-muted">{r.dateLabel}</span>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {r.datasets.map((d) => (
+            <Badge key={d.key} variant="accent">{d.label}</Badge>
+          ))}
+        </div>
+        <span className="text-[10px] font-mono text-muted shrink-0 pt-0.5">{r.dateLabel}</span>
       </div>
       <h2 className="text-lg font-bold font-heading tracking-tight text-text leading-snug group-hover:text-accent transition-colors duration-200">
         {r.title}

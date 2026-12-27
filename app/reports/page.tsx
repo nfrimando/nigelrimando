@@ -20,9 +20,9 @@ export default function ReportsPage() {
     dateLabel: formatReportDate(r.date),
   }));
 
-  const datasets = [...new Set(reports.map((r) => r.dataset))].map((key) => {
-    const matching = reports.filter((r) => r.dataset === key);
-    return { key, label: matching[0].datasetLabel, count: matching.length };
+  const datasets = [...new Set(reports.flatMap((r) => r.datasets.map((d) => d.key)))].map((key) => {
+    const matching = reports.filter((r) => r.datasets.some((d) => d.key === key));
+    return { key, label: matching[0].datasets.find((d) => d.key === key)!.label, count: matching.length };
   });
 
   return (

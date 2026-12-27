@@ -42,3 +42,5 @@ next-env.d.ts
 
 # claude code
 .claude/
+# 2026 Wrapped: generated Instagram cards (not for the site)
+/scripts/wrapped-2026/out/

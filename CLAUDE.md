@@ -189,7 +189,11 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 
 - **Filename:** `<dataset>-<YYYYMMDD>[-<anything>].html`, lowercase (e.g. `padel-20261017.html`). Dashes in the date are optional. Anything else fails the build.
 - **Title** comes from the HTML `<title>` (a trailing " · Nigel Rimando" is stripped). **Summary** comes from `<meta name="description">` if present.
-- **Dataset** is the filename prefix. `gym`, `padel`, `habits`, `ebike`, and `expenses` get labels and journal links in `lib/reports.ts`; any other prefix just shows capitalized.
+- **Datasets** (the pills on `/reports`) come from `<meta name="report:datasets" content="gym, padel">` when present
+  (comma-separated, lowercase a–z0–9), else the filename prefix. A report can have several; it shows under each pill.
+  `gym`, `padel`, `habits`, `milktea`, `ebike`, `transpo`, `interactions` and `expenses` get labels and journal links in
+  `lib/reports.ts`; any other key just shows capitalized.
+- **2026 Wrapped** (`wrapped-*.html`) is generated, not hand-made: `npm run wrapped` (see `docs/wrapped-2026.md`).
 - **Shows up in:** the `/reports` index (search + dataset chips; last tab in the nav), the `/reports/<name>` viewer (sandboxed iframe of the raw `/reports/<name>.html`), and `sitemap.xml`. Not in the homepage stream, which stays Medium + thoughts only. Everything is built at build time, so a new report goes live on the next deploy.
 
 **Publishing well:**
@@ -208,6 +212,9 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
 - **Semantics:** `planned`/`actual` count what `exercises.type` says (`reps` | `seconds` | `distance` in meters).
   `actual` NULL = not logged yet, 0 = couldn't do it. `value` is the load and `measure` its unit (`kg` | `lbs`),
   both NULL for bodyweight. `exercises.primary_target` uses `MUSCLE_GROUPS` from `lib/schema.ts`.
+- **Readiness:** `workouts.readiness` = how I felt going in: `green` (fresh, heavy day) | `yellow` (tired, still have
+  energy) | `red` (very sore), NULL = not marked; DB CHECK. Labels/colours in `lib/readiness.ts` (client-safe). Set
+  from the editor header (tap again to clear), shown as a dot on each row in Admin → Workouts. Admin-only for now.
 - **Admin flow (mobile-first):** Admin → Workouts → "New workout" copies a past workout as a plan
   (`actual` NULL), then `/admin/workouts/[id]` ticks sets off. Server helpers live in `lib/workouts.ts`;
   call `renumberWorkout()` after any structural change so ordering stays contiguous.

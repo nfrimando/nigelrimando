@@ -42,6 +42,9 @@ export const workouts = sqliteTable(
     updatedAt: integer("updated_at")
       .notNull()
       .default(sql`(unixepoch())`),
+    // How I felt going in: green = fresh (heavy day), yellow = tired but have energy, red = very sore.
+    // DB enforces: CHECK (readiness IN ('green','yellow','red')). NULL = not marked.
+    readiness: text("readiness", { enum: ["green", "yellow", "red"] }),
   },
   (t) => [index("idx_workouts_date").on(t.date)],
 );

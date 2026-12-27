@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LastSet, WorkoutDetail, WorkoutSetRow } from "@/lib/workouts";
+import { READINESS, READINESS_META, type Readiness } from "@/lib/readiness";
 import {
   EditorHeader,
   ExercisePicker,
@@ -310,6 +311,42 @@ export default function WorkoutEditor({ initial }: { initial: WorkoutDetail }) {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
+function ReadinessPicker({ value, onChange }: { value: Readiness | null; onChange: (r: Readiness | null) => void }) {
+  return (
+    <div className="mt-4">
+      <p className={`${labelClass} mb-2`}>How I feel</p>
+      <div className="grid grid-cols-3 gap-2">
+        {READINESS.map((r) => {
+          const m = READINESS_META[r];
+          const on = value === r;
+          return (
+            <button
+              key={r}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(on ? null : r)}
+              title={on ? "Tap again to clear" : m.hint}
+              className={`min-h-11 rounded-[14px] border px-2 py-2 flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${
+                on ? "" : "border-[var(--border)] hover:bg-[var(--surface-alt)]"
+              }`}
+              style={on ? { borderColor: m.color, background: `${m.color}1A` } : undefined}
+            >
+              <span className="flex items-center gap-1.5 text-sm text-[var(--text)]">
+                <span
+                  className="w-2.5 h-2.5 rounded-full transition-opacity duration-200"
+                  style={{ background: m.color, opacity: on || value == null ? 1 : 0.35 }}
+                />
+                {m.label}
+              </span>
+              <span className="text-[11px] leading-tight text-[var(--text-muted)] text-center">{m.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function WorkoutHeader({
   workout,
   logged,
@@ -346,6 +383,8 @@ function WorkoutHeader({
           <p className="text-[11px] text-[var(--text-muted)]">sets logged</p>
         </div>
       </div>
+
+      <ReadinessPicker value={workout.readiness} onChange={(readiness) => onPatch({ readiness })} />
 
       {editing ? (
         <div className="grid grid-cols-2 gap-3 mt-4">

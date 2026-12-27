@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       block: workouts.block,
       week: workouts.week,
       label: workouts.label,
+      readiness: workouts.readiness,
       total: sql<number>`COUNT(*) OVER()`,
     })
     .from(workouts)

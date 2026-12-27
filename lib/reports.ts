@@ -3,7 +3,9 @@ import path from "node:path";
 
 // Reports are standalone HTML files dropped into public/reports/ and named
 // <dataset>-<YYYYMMDD>[-<anything>].html (dashes in the date are optional). Title comes from <title>, the
-// optional summary from <meta name="description">. See CLAUDE.md → Reports.
+// optional summary from <meta name="description">. Datasets (the pills) come from
+// <meta name="report:datasets" content="gym, padel"> when present, else the filename prefix.
+// See CLAUDE.md → Reports.
 
 export const DATASET_LABELS: Record<string, { label: string; journalHref: string | null }> = {
   gym: { label: "Gym", journalHref: "/journal/sets" },
@@ -11,18 +13,22 @@ export const DATASET_LABELS: Record<string, { label: string; journalHref: string
   habits: { label: "Habits", journalHref: "/journal/habits" },
   ebike: { label: "E-bike", journalHref: "/journal/ebike" },
   expenses: { label: "Expenses", journalHref: null },
+  milktea: { label: "Milk tea", journalHref: "/journal/habits" },
+  transpo: { label: "Transpo", journalHref: "/journal/ebike" },
+  interactions: { label: "Interactions", journalHref: "/journal/interactions" },
 };
 
-export function datasetInfo(key: string) {
-  return DATASET_LABELS[key] ?? { label: key[0].toUpperCase() + key.slice(1), journalHref: null };
+export type DatasetTag = { key: string; label: string; journalHref: string | null };
+
+export function datasetInfo(key: string): DatasetTag {
+  return { key, ...(DATASET_LABELS[key] ?? { label: key[0].toUpperCase() + key.slice(1), journalHref: null }) };
 }
 
 export type Report = {
   slug: string; // filename without .html
   title: string;
   summary?: string;
-  dataset: string;
-  datasetLabel: string;
+  datasets: DatasetTag[]; // the pills; first one is the primary
   date: string; // YYYY-MM-DD (PH time)
 };
 
@@ -47,10 +53,19 @@ function parseReport(file: string): Report {
       `[reports] public/reports/${file}: name must be <dataset>-<YYYYMMDD>[-<anything>].html, lowercase (e.g. padel-20261017.html)`
     );
   }
-  const [, dataset, y, m, d] = match;
+  const [, prefix, y, m, d] = match;
   const date = `${y}-${m}-${d}`;
   const html = fs.readFileSync(path.join(REPORTS_DIR, file), "utf8");
-  const { label } = datasetInfo(dataset);
+
+  const rawDatasets =
+    html.match(/<meta\s+name=["']report:datasets["']\s+content=["']([^"']*)["']/i)?.[1] ??
+    html.match(/<meta\s+content=["']([^"']*)["']\s+name=["']report:datasets["']/i)?.[1];
+  const keys = rawDatasets ? rawDatasets.split(",").map((s) => s.trim()).filter(Boolean) : [prefix];
+  for (const k of keys)
+    if (!/^[a-z0-9]+$/.test(k))
+      throw new Error(`[reports] public/reports/${file}: report:datasets entries must be lowercase a-z0-9, got "${k}"`);
+  const datasets = [...new Set(keys)].map(datasetInfo);
+  const { label } = datasets[0];
 
   const rawTitle = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
   const title = rawTitle
@@ -64,8 +79,7 @@ function parseReport(file: string): Report {
     slug: file.replace(/\.html$/, ""),
     title: title || `${label} report`,
     summary: rawSummary ? decodeEntities(rawSummary.trim()) : undefined,
-    dataset,
-    datasetLabel: label,
+    datasets,
     date,
   };
 }
