@@ -54,12 +54,18 @@ function PersonSearch({
   exclude,
   onPick,
   autoFocus,
+  onCreate,
 }: {
   people: PersonWithMeta[];
   exclude: Set<number>;
   onPick: (p: PersonWithMeta) => void;
   autoFocus?: boolean;
+  /** Offers "+ Add “query” as a new person" under the results; gets the typed text. */
+  onCreate?: (name: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  // Bumped after "Add new" so the Combobox remounts with an empty box.
+  const [resetKey, setResetKey] = useState(0);
   const items = useMemo(
     () =>
       people
@@ -67,7 +73,7 @@ function PersonSearch({
         .sort((a, b) => b.recent - a.recent || b.interactions - a.interactions),
     [people, exclude],
   );
-  return (
+  const search = (
     <Combobox
       items={items}
       itemKey={(p) => p.id}
@@ -83,10 +89,99 @@ function PersonSearch({
       )}
       onPick={onPick}
       placeholder="Search people…"
-      emptyText="No one matches."
+      emptyText={onCreate ? "No one matches. Add them below." : "No one matches."}
       inline
       autoFocus={autoFocus}
+      onQueryChange={setQuery}
+      key={resetKey}
     />
+  );
+  if (!onCreate) return search;
+  const q = query.trim();
+  return (
+    <div className="flex flex-col gap-2">
+      {search}
+      {q && (
+        <button
+          type="button"
+          onClick={() => {
+            onCreate(q);
+            setQuery("");
+            setResetKey((k) => k + 1);
+          }}
+          className={`${chip(false)} self-start border-dashed`}
+        >
+          + Add “{q}” as a new person
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Inline "new person" form: name (prefilled from the search) and an optional nickname. */
+function NewPersonForm({
+  initialName,
+  onCancel,
+  onCreated,
+}: {
+  initialName: string;
+  onCancel: () => void;
+  onCreated: (p: PersonWithMeta) => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [nickname, setNickname] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function create() {
+    if (!name.trim()) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/persons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, nickname }),
+      });
+      if (!res.ok) {
+        setError((await res.json().catch(() => ({}))).error || "Couldn’t add them.");
+        return;
+      }
+      const row = await res.json();
+      onCreated({ ...row, labels: [], interactions: 0, lastInteraction: null, recent: 0 });
+    } catch {
+      setError("Couldn’t add them. Check connection.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        create();
+      }}
+      className="rounded-[16px] border border-dashed border-[var(--accent)] p-3 flex flex-col gap-3 admin-fade-in"
+    >
+      <span className={labelClass}>New person</span>
+      <Field label="Full name">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="First Last" className={inputClass} autoFocus />
+      </Field>
+      <Field label="Nickname (optional)">
+        <input value={nickname} onChange={(e) => setNickname(e.target.value)} className={inputClass} />
+      </Field>
+      {error && <p className="text-sm text-red-500">{error}</p>}
+      <div className="flex gap-2 justify-end">
+        <button type="button" onClick={onCancel} className={ghostBtn}>
+          Cancel
+        </button>
+        <button type="submit" disabled={saving || !name.trim()} className={primaryBtn}>
+          {saving && <Spinner light />}
+          Add &amp; log
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -325,6 +420,12 @@ function LogSheet({
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // People created from this sheet: searchable here right away, without refetching the list.
+  const [created, setCreated] = useState<PersonWithMeta[]>([]);
+  const [newName, setNewName] = useState<string | null>(null);
+  const [groupsFor, setGroupsFor] = useState<PersonWithMeta | null>(null);
+  const { toast } = useFeedback();
+  const allPeople = useMemo(() => [...created, ...people], [created, people]);
 
   const picked = useMemo(() => new Set([...drafts.map((d) => d.person.id), ...alreadyLogged]), [drafts, alreadyLogged]);
   const recent = useMemo(
@@ -379,14 +480,29 @@ function LogSheet({
 
         <div className="flex flex-col gap-2">
           <span className={labelClass}>{drafts.length ? "Add more" : "Who did you interact with?"}</span>
-          <PersonSearch people={people} exclude={picked} onPick={add} autoFocus={recent.length === 0} />
-          {recent.length > 0 && (
+          <PersonSearch people={allPeople} exclude={picked} onPick={add} autoFocus={recent.length === 0} onCreate={setNewName} />
+          {newName !== null ? (
+            <NewPersonForm
+              key={newName}
+              initialName={newName}
+              onCancel={() => setNewName(null)}
+              onCreated={(p) => {
+                setCreated((c) => [p, ...c]);
+                add(p);
+                setNewName(null);
+                toast(`Added ${shortName(p)}`);
+              }}
+            />
+          ) : (
             <div className="flex flex-wrap gap-1.5">
               {recent.map((p) => (
                 <button key={p.id} type="button" onClick={() => add(p)} className={chip(false)}>
                   {shortName(p)}
                 </button>
               ))}
+              <button type="button" onClick={() => setNewName("")} className={`${chip(false)} border-dashed`}>
+                + New person
+              </button>
             </div>
           )}
         </div>
@@ -407,13 +523,20 @@ function LogSheet({
                   </button>
                 </div>
                 <SentimentPicker value={d.sentiment} onChange={(v) => update(d.person.id, { sentiment: v })} />
-                {d.showNote ? (
-                  <input value={d.note} onChange={(e) => update(d.person.id, { note: e.target.value })} placeholder="Note" className={inputClass} autoFocus />
-                ) : (
-                  <button type="button" onClick={() => update(d.person.id, { showNote: true })} className="self-start text-xs text-[var(--accent)] hover:underline">
-                    + Note
-                  </button>
-                )}
+                <div className="flex items-center gap-4">
+                  {d.showNote ? (
+                    <input value={d.note} onChange={(e) => update(d.person.id, { note: e.target.value })} placeholder="Note" className={`${inputClass} flex-1`} autoFocus />
+                  ) : (
+                    <button type="button" onClick={() => update(d.person.id, { showNote: true })} className="text-xs text-[var(--accent)] hover:underline min-h-8">
+                      + Note
+                    </button>
+                  )}
+                  {d.person.labels.length === 0 && (
+                    <button type="button" onClick={() => setGroupsFor(d.person)} className="text-xs text-[var(--accent)] hover:underline min-h-8 shrink-0">
+                      + Groups
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -421,6 +544,19 @@ function LogSheet({
 
         {error && <p className="text-sm text-red-500">{error}</p>}
       </div>
+      {groupsFor && (
+        <PersonLabelSheet
+          person={groupsFor}
+          onClose={() => setGroupsFor(null)}
+          onChanged={(spans) => {
+            // Show the groups that are open now on the draft card (and in search, for people made here).
+            const labels = spans.filter((sp) => sp.until == null).map((sp) => ({ labelId: sp.labelId, name: sp.name, category: sp.category }));
+            const patch = (p: PersonWithMeta) => (p.id === groupsFor.id ? ({ ...p, labels } as PersonWithMeta) : p);
+            setDrafts((ds) => ds.map((x) => ({ ...x, person: patch(x.person) })));
+            setCreated((c) => c.map(patch));
+          }}
+        />
+      )}
     </Sheet>
   );
 }

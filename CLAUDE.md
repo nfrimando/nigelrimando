@@ -305,7 +305,9 @@ should go through groups/categories.
   `descendantIds`). `lib/people-db.ts` (server loaders). `lib/interaction-input.ts` validates payloads. Shared UI in
   `app/admin/people-ui.tsx` (`GroupPicker` with inline "+ New group", person groups sheet, queue, group manager).
 - **Admin flow:** Admin → Interactions (after Transports). "+ Log" picks people (recent chips + search) with a −2…+2
-  chip each, all in one save. "N people without a group" opens a one-time queue (most-seen first, "Padel" pre-selected
+  chip each, all in one save. Someone not in `persons` yet: "+ Add “…” as a new person" under the search (or the
+  "+ New person" chip) creates them inline and adds them to the log; ungrouped people get "+ Groups" on their card.
+  "N people without a group" opens a one-time queue (most-seen first, "Padel" pre-selected
   for padel players). A person's Groups sheet: tap a group to add it (since always, or "from a date…"), ⋯ → "Left on…"
   or "Remove (mistake)". Groups are managed (add, subgroup, rename, move inside, recategorise, retire, delete when
   unused) from that sheet or Persons tab → "Groups"; Persons filters roll up to parent groups. Persons tab has
