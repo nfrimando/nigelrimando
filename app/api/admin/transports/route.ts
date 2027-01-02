@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { persons, transports } from "@/lib/schema";
-import { and, desc, eq, getTableColumns, like, or, sql } from "drizzle-orm";
+import { charges, persons, transports, type Charge } from "@/lib/schema";
+import { and, desc, eq, getTableColumns, gte, like, lt, or, sql } from "drizzle-orm";
 import { requireAuth } from "@/lib/auth";
 import { parseTrip } from "@/lib/transport-input";
 
@@ -42,8 +42,37 @@ export async function GET(req: NextRequest) {
     .offset((page - 1) * limit);
 
   const total = rows[0]?.total ?? 0;
+  const totalPages = Math.ceil(total / limit);
   const data = rows.map(({ total: _, ...rest }) => rest);
-  return NextResponse.json({ data, total, page, totalPages: Math.ceil(total / limit) });
+
+  // Charges that fall in this page's slice of the timeline, so the list reads ride → charge → ride.
+  // A page owns the dates from its oldest trip up to (not including) the previous page's oldest trip,
+  // so every charge lands on exactly one page: page 1 is open-ended upward, the last page downward.
+  let chargeRows: Charge[] = [];
+  if (searchParams.get("charges") === "1") {
+    let upper: string | null = null;
+    if (page > 1) {
+      const [prev] = await db
+        .select({ date: transports.date })
+        .from(transports)
+        .where(condition)
+        .orderBy(desc(transports.date), sql`${transports.startTime} DESC NULLS LAST`, desc(transports.id))
+        .limit(1)
+        .offset((page - 1) * limit - 1);
+      upper = prev?.date ?? null;
+    }
+    const lower = page < totalPages ? (data[data.length - 1]?.date ?? null) : null;
+    if (data.length || page === 1) {
+      chargeRows = await db
+        .select()
+        .from(charges)
+        .where(and(lower ? gte(charges.date, lower) : undefined, upper ? lt(charges.date, upper) : undefined))
+        .orderBy(desc(charges.date), sql`${charges.time} DESC NULLS LAST`, desc(charges.id))
+        .limit(500);
+    }
+  }
+
+  return NextResponse.json({ data, charges: chargeRows, total, page, totalPages });
 }
 
 export async function POST(req: NextRequest) {

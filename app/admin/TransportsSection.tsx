@@ -21,7 +21,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import type { Person, Transport } from "@/lib/schema";
+import type { Charge, Person, Transport } from "@/lib/schema";
 import type { TransportSuggestions } from "@/app/api/admin/transports/places/route";
 import type { ChargeListRow } from "@/app/api/admin/charges/route";
 import { MY_PERSON_ID } from "@/lib/padel-core";
@@ -212,17 +212,25 @@ function TripsView() {
   const [modeFilter, setModeFilter] = useState("");
   const [sugg, setSugg] = useState<TransportSuggestions | null>(null);
   const [sheet, setSheet] = useState<{ id: number | null; form: TripForm; title: string } | null>(null);
+  const [chargeRows, setChargeRows] = useState<Charge[]>([]);
+  const [showCharges, setShowCharges] = useState(true);
+  const [chargeSheet, setChargeSheet] = useState<{ id: number | null; form: ChargeForm } | null>(null);
+  // Charges sit in the timeline only where they make sense: no text search, and all modes or e-bike.
+  const chargesApply = !query && (modeFilter === "" || modeFilter === "ebike");
+  const withCharges = chargesApply && showCharges;
 
-  const load = useCallback(async (p: number, q: string, mode: string) => {
+  const load = useCallback(async (p: number, q: string, mode: string, charges: boolean) => {
     setFetching(true);
     try {
       const params = new URLSearchParams({ page: String(p), limit: String(PAGE_SIZE) });
       if (q) params.set("q", q);
       if (mode) params.set("mode", mode);
+      if (charges) params.set("charges", "1");
       const res = await fetch(`/api/admin/transports?${params}`);
       if (res.ok) {
         const json = await res.json();
         setRows(json.data ?? []);
+        setChargeRows(json.charges ?? []);
         setTotal(json.total ?? 0);
         setPage(json.page ?? p);
         setTotalPages(json.totalPages || 1);
@@ -243,11 +251,13 @@ function TripsView() {
     loadSuggestions();
   }, [loadSuggestions]);
 
-  // Page 1 on mount and whenever the (debounced) search or mode filter changes.
+  // Page 1 on mount and whenever the (debounced) search, mode filter or charges toggle changes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount; state is set after the await
-    load(1, query, modeFilter);
-  }, [load, query, modeFilter]);
+    load(1, query, modeFilter, withCharges);
+  }, [load, query, modeFilter, withCharges]);
+
+  const days = useMemo(() => timelineByDate(rows, withCharges ? chargeRows : []), [rows, chargeRows, withCharges]);
 
   const topMode: TransportMode = useMemo(() => {
     const m = sugg?.modes[0]?.mode;
@@ -287,7 +297,8 @@ function TripsView() {
 
   function afterSave() {
     setSheet(null);
-    load(page, query, modeFilter);
+    setChargeSheet(null);
+    load(page, query, modeFilter, withCharges);
     loadSuggestions();
   }
 
@@ -309,9 +320,15 @@ function TripsView() {
 
       <div className="flex flex-col gap-2 mb-3">
         <SearchField value={search} onChange={setSearch} placeholder="Search place, provider, notes, date…" />
-        {sugg && sugg.modes.length > 1 && (
+        {((sugg && sugg.modes.length > 1) || chargesApply) && (
           <div className="flex gap-1.5 overflow-x-auto scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
-            {sugg.modes.map(({ mode, trips }) => (
+            {chargesApply && (
+              <button onClick={() => setShowCharges((v) => !v)} aria-pressed={showCharges} className={`${chip(showCharges)} shrink-0`} title="Show charging in the timeline">
+                <BatteryCharging size={14} strokeWidth={1.75} />
+                Charges
+              </button>
+            )}
+            {sugg && sugg.modes.length > 1 && sugg.modes.map(({ mode, trips }) => (
               <button key={mode} onClick={() => pickMode(mode)} aria-pressed={modeFilter === mode} className={`${chip(modeFilter === mode)} shrink-0`}>
                 <ModeIcon mode={mode} size={14} />
                 {modeLabel(mode)}
@@ -329,23 +346,36 @@ function TripsView() {
 
       {!loaded ? (
         <Skeleton rows={6} />
-      ) : rows.length === 0 ? (
+      ) : days.length === 0 ? (
         <EmptyState title={query || modeFilter ? "No trips match." : "No trips yet."} />
       ) : (
         <div className="flex flex-col gap-1">
-          {groupByDate(rows).map(([date, dayRows]) => (
+          {days.map(({ date, items, trips, charges: nCharges }) => (
             <div key={date}>
-              <DateHeading date={date} right={`${dayRows.length} ${dayRows.length === 1 ? "trip" : "trips"}`} />
+              <DateHeading
+                date={date}
+                right={[trips && `${trips} ${trips === 1 ? "trip" : "trips"}`, nCharges && `${nCharges} ${nCharges === 1 ? "charge" : "charges"}`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
               <List>
-                {dayRows.map((r) => (
-                  <TripListRow key={r.id} row={r} onOpen={() => setSheet({ id: r.id, form: tripToForm(r), title: "Edit trip" })} />
-                ))}
+                {items.map((it) =>
+                  it.kind === "trip" ? (
+                    <TripListRow key={`t${it.row.id}`} row={it.row} onOpen={() => setSheet({ id: it.row.id, form: tripToForm(it.row), title: "Edit trip" })} />
+                  ) : (
+                    <ChargeListItem key={`c${it.row.id}`} row={it.row} onOpen={() => setChargeSheet({ id: it.row.id, form: chargeToForm(it.row) })} />
+                  ),
+                )}
               </List>
             </div>
           ))}
         </div>
       )}
-      <Pager page={page} totalPages={totalPages} onPage={(p) => load(p, query, modeFilter)} busy={fetching} />
+      <Pager page={page} totalPages={totalPages} onPage={(p) => load(p, query, modeFilter, withCharges)} busy={fetching} />
+
+      {chargeSheet && (
+        <ChargeSheet key={chargeSheet.id ?? "new"} id={chargeSheet.id} initial={chargeSheet.form} onClose={() => setChargeSheet(null)} onSaved={afterSave} />
+      )}
 
       {sheet && (
         <TripSheet
@@ -360,6 +390,28 @@ function TripsView() {
       )}
     </div>
   );
+}
+
+type TimelineItem = { kind: "trip"; time: string | null; row: TripRow } | { kind: "charge"; time: string | null; row: Charge };
+
+/** Trips and charges per day, newest first, ordered by time within the day (untimed ones last). */
+function timelineByDate(trips: TripRow[], charges: Charge[]) {
+  const byDate = new Map<string, TimelineItem[]>();
+  const push = (date: string, it: TimelineItem) => {
+    const list = byDate.get(date);
+    if (list) list.push(it);
+    else byDate.set(date, [it]);
+  };
+  for (const t of trips) push(t.date, { kind: "trip", time: t.startTime, row: t });
+  for (const c of charges) push(c.date, { kind: "charge", time: c.time, row: c });
+  return [...byDate.entries()]
+    .sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
+    .map(([date, items]) => {
+      // Stable sort keeps the server's order for ties and for untimed rows.
+      items.sort((a, b) => (a.time && b.time ? (a.time < b.time ? 1 : a.time > b.time ? -1 : 0) : a.time ? -1 : b.time ? 1 : 0));
+      const trips = items.filter((i) => i.kind === "trip").length;
+      return { date, items, trips, charges: items.length - trips };
+    });
 }
 
 function TripListRow({ row, onOpen }: { row: TripRow; onOpen: () => void }) {
@@ -711,6 +763,39 @@ type ChargeForm = { date: string; time: string; item: ChargeItem; barsBefore: nu
 const ITEM_ICON: Record<ChargeItem, LucideIcon> = { ebike: Zap, helmet: HardHat };
 const ITEM_LABEL: Record<ChargeItem, string> = { ebike: "E-bike", helmet: "Helmet" };
 
+function chargeToForm(c: Charge): ChargeForm {
+  return { date: c.date, time: c.time ?? "", item: c.item, barsBefore: c.barsBefore, notes: c.notes ?? "" };
+}
+
+function ChargeListItem({ row: c, onOpen }: { row: Charge & { ridesSince?: number | null; minutesSince?: number | null }; onOpen: () => void }) {
+  const Icon = ITEM_ICON[c.item];
+  return (
+    <li>
+      <button onClick={onOpen} className="w-full text-left px-4 py-3 min-h-[60px] flex items-center gap-3 hover:bg-[var(--surface-alt)]/50 transition-colors duration-200">
+        <span className="w-9 h-9 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--warm)] flex items-center justify-center" title="Charging">
+          <Icon size={16} strokeWidth={1.75} />
+        </span>
+        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+          <span className="text-sm text-[var(--text)]">
+            Charged {ITEM_LABEL[c.item].toLowerCase()}
+            {c.time && <span className="text-xs text-[var(--text-muted)] font-mono ml-2">{c.time}</span>}
+          </span>
+          <span className="text-xs text-[var(--text-muted)] flex flex-wrap gap-x-2.5">
+            {c.ridesSince != null && (
+              <span>
+                {c.ridesSince} ride{c.ridesSince === 1 ? "" : "s"}
+                {c.minutesSince ? ` · ${formatMinutes(c.minutesSince)}` : ""} since last charge
+              </span>
+            )}
+            {c.notes && <span className="italic">{c.notes}</span>}
+          </span>
+        </span>
+        {c.item === "ebike" && <Bars value={c.barsBefore} />}
+      </button>
+    </li>
+  );
+}
+
 function Bars({ value }: { value: number | null }) {
   if (value == null) return <span className="text-xs text-[var(--text-muted)]">—</span>;
   return (
@@ -784,39 +869,9 @@ function ChargesView() {
             <div key={date}>
               <DateHeading date={date} />
               <List>
-                {dayRows.map((c) => {
-                  const Icon = ITEM_ICON[c.item];
-                  return (
-                    <li key={c.id}>
-                    <button
-                      onClick={() =>
-                        setSheet({ id: c.id, form: { date: c.date, time: c.time ?? "", item: c.item, barsBefore: c.barsBefore, notes: c.notes ?? "" } })
-                      }
-                      className="w-full text-left px-4 py-3 min-h-[60px] flex items-center gap-3 hover:bg-[var(--surface-alt)]/50 transition-colors duration-200"
-                    >
-                      <span className="w-9 h-9 shrink-0 rounded-full bg-[var(--surface-alt)] text-[var(--accent)] flex items-center justify-center">
-                        <Icon size={16} strokeWidth={1.75} />
-                      </span>
-                      <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                        <span className="text-sm text-[var(--text)]">
-                          {ITEM_LABEL[c.item]}
-                          {c.time && <span className="text-xs text-[var(--text-muted)] font-mono ml-2">{c.time}</span>}
-                        </span>
-                        <span className="text-xs text-[var(--text-muted)] flex flex-wrap gap-x-2.5">
-                          {c.ridesSince != null && (
-                            <span>
-                              {c.ridesSince} ride{c.ridesSince === 1 ? "" : "s"}
-                              {c.minutesSince ? ` · ${formatMinutes(c.minutesSince)}` : ""} since last charge
-                            </span>
-                          )}
-                          {c.notes && <span className="italic">{c.notes}</span>}
-                        </span>
-                      </span>
-                      {c.item === "ebike" && <Bars value={c.barsBefore} />}
-                    </button>
-                    </li>
-                  );
-                })}
+                {dayRows.map((c) => (
+                  <ChargeListItem key={c.id} row={c} onOpen={() => setSheet({ id: c.id, form: chargeToForm(c) })} />
+                ))}
               </List>
             </div>
           ))}

@@ -258,6 +258,10 @@ A dump of standalone HTML reports. To publish: drop the file in `public/reports/
   `schema.ts` imports from it, not the reverse). `lib/transport-input.ts` validates admin payloads (server only).
 - **Admin (mobile-first):** Admin → Transports (right after Padel) has Trips | Charging. "+ Trip" and "Return"
   (reverses the latest trip) open a sheet with mode chips, who-drove/provider, place chips + swap, and "Now" times.
+  The Trips list also shows charges in the same day, ordered by time, so the timeline reads ride → charge → ride. This
+  happens when there's no search and the filter is all modes or e-bike, and a "Charges" chip turns it off.
+  `GET /api/admin/transports?charges=1` returns them, with each page covering its own date range so a charge appears
+  on exactly one page.
 - **Public page:** `/journal/ebike` covers `mode='ebike'` only, with `range=3m|1y|all` (default `1y`): stats, ride-day
   heatmap, minutes per week, weekday/start-hour patterns, places, routes and charging cadence.
 - **Telegram bot:** still writes the old shape (`event_type`, `item`) and needs updating to the above.
